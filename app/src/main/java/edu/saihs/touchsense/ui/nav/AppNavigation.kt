@@ -189,7 +189,6 @@ fun AppNavigation() {
         DeviceRoute -> MainTab.DEVICE
         else -> null
     }
-    val alertCount by remember { repoAlertsCount(context) }.collectAsStateWithLifecycle(0)
 
     // Every page draws its own header; the floating toolbar sits over the three main tabs.
     val systemBars = WindowInsets.systemBars.asPaddingValues()
@@ -327,7 +326,7 @@ fun AppNavigation() {
             exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
         ) {
-            FloatingNavToolbar(currentTab ?: MainTab.HOME, alertCount, ::selectTab)
+            FloatingNavToolbar(currentTab ?: MainTab.HOME, ::selectTab)
         }
       }
     }
@@ -381,15 +380,3 @@ private fun BackHeader(onBack: () -> Unit, content: @Composable () -> Unit) {
         content()
     }
 }
-
-/** Alerts from the last 24 hours, for the badge on the Alerts tab (the app doesn't track "read" yet). */
-private fun repoAlertsCount(context: android.content.Context) =
-    (context.applicationContext as TouchSenseApp).container.repository.alerts
-        .let { flow ->
-            kotlinx.coroutines.flow.flow {
-                flow.collect { list ->
-                    val since = System.currentTimeMillis() - 24L * 60 * 60 * 1000
-                    emit(list.count { it.timestampMillis >= since })
-                }
-            }
-        }

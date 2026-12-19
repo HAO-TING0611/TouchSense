@@ -80,6 +80,6 @@ fun Page(content: @Composable () -> Unit) {
         Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+            .background(MaterialTheme.colorScheme.surfaceContainer),
     ) { content() }
 }

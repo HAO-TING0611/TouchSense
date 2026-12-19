@@ -10,6 +10,16 @@ nearby, and an Android app shows the device status and alert history.
 | [`app`](app) | Android app (Kotlin, Jetpack Compose, Material 3 Expressive) |
 | [`docs/protocol.md`](docs/protocol.md) | BLE protocol between the two |
 
+## Screenshots
+
+| Setup | Home | Alerts |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/setup.png" width="220" alt="Setup: find your Touch Sense"> | <img src="docs/screenshots/home.png" width="220" alt="Home: mode switch and live hottest spot"> | <img src="docs/screenshots/alerts.png" width="220" alt="Alerts filtered by level"> |
+| **Alert detail** | **Device** | **Alert levels** |
+| <img src="docs/screenshots/alert_detail.png" width="220" alt="Alert detail with heat map"> | <img src="docs/screenshots/device.png" width="220" alt="Device status and settings"> | <img src="docs/screenshots/alert_levels.png" width="220" alt="Alert levels"> |
+
+Screens shown with sample data. Colors follow the phone's wallpaper (Material You); these use the built-in teal.
+
 ## Quick start
 
 1. Wire the parts: see [Wiring](#wiring) below.

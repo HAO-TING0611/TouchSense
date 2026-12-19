@@ -234,7 +234,8 @@ private fun LiveHeatCard(connection: ConnectionState, status: DeviceStatus?, onR
     val container by animateColorAsState(if (hottest == null) MaterialTheme.colorScheme.surfaceContainerLowest else tone.container, label = "heat")
     Surface(
         onClick = onReconnect,
-        enabled = !connected,
+        // Only tappable when the link is down; "Connecting" is already trying.
+        enabled = connection != ConnectionState.Connected && connection != ConnectionState.Connecting,
         shape = RoundedCornerShape(32.dp),
         color = container,
         contentColor = tone.onContainer,
@@ -252,6 +253,7 @@ private fun LiveHeatCard(connection: ConnectionState, status: DeviceStatus?, onR
                 )
                 Text(
                     when {
+                        connection == ConnectionState.Connecting -> stringResource(R.string.connecting)
                         !connected -> stringResource(R.string.hero_offline)
                         hottest == null -> stringResource(R.string.hero_waiting)
                         level == Severity.CRITICAL -> stringResource(R.string.level_critical)
@@ -270,7 +272,11 @@ private fun LiveHeatCard(connection: ConnectionState, status: DeviceStatus?, onR
                 )
             }
             Text(
-                if (!connected) stringResource(R.string.hero_tap_reconnect) else stringResource(R.string.hottest_spot_live),
+                when (connection) {
+                    ConnectionState.Connected -> stringResource(R.string.hottest_spot_live)
+                    ConnectionState.Connecting -> stringResource(R.string.hero_waiting)
+                    else -> stringResource(R.string.hero_tap_reconnect)
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = tone.onContainer.copy(alpha = 0.8f),
             )

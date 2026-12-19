@@ -30,8 +30,6 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -280,7 +278,7 @@ enum class MainTab(val icon: ImageVector, @param:StringRes val label: Int) {
  * primary-container pill; the current page is a wider filled pill.
  */
 @Composable
-fun FloatingNavToolbar(selected: MainTab, alertBadge: Int, onSelect: (MainTab) -> Unit, modifier: Modifier = Modifier) {
+fun FloatingNavToolbar(selected: MainTab, onSelect: (MainTab) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier
@@ -306,15 +304,7 @@ fun FloatingNavToolbar(selected: MainTab, alertBadge: Int, onSelect: (MainTab) -
                     .height(48.dp)
                     .semantics { contentDescription = label; this.selected = on; role = Role.Tab },
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (tab == MainTab.ALERTS && alertBadge > 0) {
-                        BadgedBox(badge = { Badge(containerColor = AppTheme.extended.critical.accent, contentColor = Color.White) { Text("$alertBadge") } }) {
-                            Icon(tab.icon, null, tint = fg)
-                        }
-                    } else {
-                        Icon(tab.icon, null, tint = fg)
-                    }
-                }
+                Box(contentAlignment = Alignment.Center) { Icon(tab.icon, null, tint = fg) }
             }
         }
     }
