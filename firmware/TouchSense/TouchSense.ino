@@ -27,7 +27,7 @@ void setup() {
   Serial.begin(115200);
   delay(500);
   setCpuFrequencyMhz(240);
-  Serial.println("\nTouchSense " FW_VERSION);
+  Serial.println("\nTouch Sensor " FW_VERSION);
   statusLedBegin();
 
   settingsBegin();
@@ -44,6 +44,6 @@ void setup() {
 void loop() {
   bleLoop();
   wifiLoop();
-  statusLedUpdate(bleConnected());   // blinking = waiting for phone, solid = connected
+  statusLedUpdate(bleConnected(), wifiState() == WIFI_CONNECTED);   // see status_led.h
   delay(10);
 }

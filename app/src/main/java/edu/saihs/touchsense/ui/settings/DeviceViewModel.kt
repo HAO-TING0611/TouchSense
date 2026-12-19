@@ -39,6 +39,9 @@ class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
     fun clearWifi() = command(R.string.msg_hotspot_forgotten) { repo.clearWifi() }
     fun setLevels(caution: Float, warning: Float, critical: Float) =
         command(R.string.msg_levels_saved) { repo.setLevels(caution, warning, critical) }
+    /** Same as [setLevels] without the "saved" message (for edits that save as you go). */
+    fun setLevelsQuietly(caution: Float, warning: Float, critical: Float) =
+        command(null) { repo.setLevels(caution, warning, critical) }
 
     fun clearHistory() = viewModelScope.launch {
         repo.clearHistory()

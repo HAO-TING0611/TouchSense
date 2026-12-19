@@ -29,6 +29,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Vibration
@@ -76,7 +79,7 @@ import edu.saihs.touchsense.model.WifiState
 import kotlin.math.roundToInt
 
 /** Which settings sheet is open. Each one holds a single topic. */
-enum class SettingsSheet { MENU, STATUS, LEVELS, VIBRATION, WIFI, DEVICE, LANGUAGE }
+enum class SettingsSheet { MENU, STATUS, LEVELS, VIBRATION, WIFI, DEVICE, LANGUAGE, DEVELOPER }
 
 /** Shared frame for every settings sheet: fully expanded, title + subtitle, padded content. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -127,9 +130,17 @@ fun SettingsMenuSheet(
     status: DeviceStatus?,
     onOpen: (SettingsSheet) -> Unit,
     onDismiss: () -> Unit,
+    languageOnly: Boolean = false,
 ) {
     SettingsSheetFrame(stringResource(R.string.settings), null, onDismiss) {
         Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            // Before a Touch Sensor is chosen (setup page) only the language applies.
+            if (languageOnly) {
+                MenuRow(Icons.Rounded.Language, stringResource(R.string.language), currentLanguageLabel()) {
+                    onOpen(SettingsSheet.LANGUAGE)
+                }
+                return@Surface
+            }
             Column {
                 MenuRow(
                     Icons.Rounded.Thermostat, stringResource(R.string.alert_levels),
@@ -160,6 +171,9 @@ fun SettingsMenuSheet(
                 MenuRow(Icons.Rounded.Language, stringResource(R.string.language), currentLanguageLabel()) {
                     onOpen(SettingsSheet.LANGUAGE)
                 }
+                MenuRow(Icons.Rounded.Code, stringResource(R.string.developer), stringResource(R.string.developer_summary)) {
+                    onOpen(SettingsSheet.DEVELOPER)
+                }
             }
         }
     }
@@ -174,6 +188,21 @@ private fun MenuRow(icon: ImageVector, title: String, subtitle: String, onClick:
         supportingContent = { Text(subtitle) },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) { Text(title, style = MaterialTheme.typography.titleMedium) }
+}
+
+// ---------------------------------------------------------------- Developer
+
+/** Settings > Developer: opens the live pages. */
+@Composable
+fun DeveloperSheet(onSensorView: () -> Unit, onLiveData: () -> Unit, onDismiss: () -> Unit) {
+    SettingsSheetFrame(stringResource(R.string.developer), null, onDismiss) {
+        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Column {
+                MenuRow(Icons.Rounded.Videocam, stringResource(R.string.sensor_view), stringResource(R.string.sensor_view_summary), onSensorView)
+                MenuRow(Icons.Rounded.Insights, stringResource(R.string.live_data), stringResource(R.string.live_data_summary), onLiveData)
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- Vibration
@@ -205,9 +234,9 @@ fun VibrationSheet(
 
 // ---------------------------------------------------------------- Alert levels
 
-private const val DEFAULT_CAUTION = 50f
-private const val DEFAULT_WARNING = 70f
-private const val DEFAULT_CRITICAL = 90f
+internal const val DEFAULT_CAUTION = 50f
+internal const val DEFAULT_WARNING = 70f
+internal const val DEFAULT_CRITICAL = 90f
 
 @Composable
 fun AlertLevelsSheet(
@@ -389,7 +418,6 @@ fun DeviceInfoSheet(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onClearHistory: () -> Unit,
-    onForget: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     SettingsSheetFrame(device?.name ?: stringResource(R.string.device), stringResource(connectionText(connection, status)), onDismiss) {
@@ -398,25 +426,23 @@ fun DeviceInfoSheet(
         }
         if (connection == ConnectionState.Disconnected) {
             FilledTonalButton(onClick = onConnect, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.connect)) }
-        } else {
-            FilledTonalButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.disconnect)) }
-            Text(
-                stringResource(R.string.disconnect_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
         OutlinedButton(onClick = { onClearHistory(); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.clear_alert_history))
         }
         Button(
-            onClick = onForget,
+            onClick = onDisconnect,
             modifier = Modifier.fillMaxWidth(),
             colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
             ),
-        ) { Text(stringResource(R.string.forget_device)) }
+        ) { Text(stringResource(R.string.disconnect)) }
+        Text(
+            stringResource(R.string.disconnect_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -434,6 +460,7 @@ fun StatusSheet(
     info: BleProtocol.DeviceInfo?,
     userDisconnected: Boolean,
     onOpen: (SettingsSheet) -> Unit,
+    onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val connected = connection == ConnectionState.Connected
@@ -507,7 +534,7 @@ fun StatusSheet(
 
     SettingsSheetFrame(
         stringResource(R.string.device_status),
-        listOfNotNull(device?.name, info?.firmware?.let { stringResource(R.string.firmware_version, it) }).joinToString(" · ").ifEmpty { null },
+        device?.name,
         onDismiss,
     ) {
         Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -520,6 +547,16 @@ fun StatusSheet(
                 Text(stringResource(R.string.connection_options))
             }
         }
+        if (device != null) {
+            Button(
+                onClick = { onDismiss(); onDisconnect() },
+                modifier = Modifier.fillMaxWidth(),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+            ) { Text(stringResource(R.string.disconnect)) }
+        }
     }
 }
 
@@ -527,9 +564,9 @@ fun StatusSheet(
 private fun StatusRow(row: ComponentRow) {
     val ext = edu.saihs.touchsense.ui.theme.AppTheme.extended
     val dot = when (row.health) {
-        Health.OK -> ext.online.accent
+        Health.OK -> ext.active.accent
         Health.WARN -> ext.warning.accent
-        Health.OFF -> ext.offline.accent
+        Health.OFF -> ext.inactive.accent
     }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -561,7 +598,7 @@ private fun appLocaleTag(context: android.content.Context): String? =
     context.getSystemService(LocaleManager::class.java).applicationLocales.takeIf { !it.isEmpty }?.get(0)?.toLanguageTag()
 
 @Composable
-private fun currentLanguageLabel(): String {
+internal fun currentLanguageLabel(): String {
     val tag = appLocaleTag(LocalContext.current)
     return stringResource(LANGUAGES.firstOrNull { it.first == tag }?.second ?: R.string.language_system)
 }

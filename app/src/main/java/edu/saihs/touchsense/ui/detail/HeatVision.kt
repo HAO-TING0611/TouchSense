@@ -42,6 +42,9 @@ private val ironLut: IntArray = run {
     }
 }
 
+/** Iron palette color for [t] in 0..1 (for legends). */
+fun ironColor(t: Float): Color = Color(ironLut[(t * 255).toInt().coerceIn(0, 255)])
+
 /**
  * Renders a 32x24 thermal frame (°C x100) bilinearly upscaled with the iron palette,
  * plus a ring on the hottest pixel. [mirror] flips it to match the wearer's view.

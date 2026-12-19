@@ -1,5 +1,14 @@
 package edu.saihs.touchsense.ui.connect
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import edu.saihs.touchsense.ui.components.CircleIconButton
+import edu.saihs.touchsense.ui.components.SectionLabel
+
 import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.Intent
@@ -19,8 +28,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.SignalCellularAlt
@@ -29,7 +39,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +79,8 @@ fun ConnectScreen(
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
     onSelect: (ScannedDevice) -> Unit,
+    onOpenSettings: () -> Unit = {},
+    contentPadding: PaddingValues = PaddingValues(),
 ) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(hasBluetoothPermissions(context)) }
@@ -82,52 +93,58 @@ fun ConnectScreen(
         onPauseOrDispose { onStopScan() }
     }
 
-    Scaffold(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) { padding ->
-        Column(
-            Modifier.padding(padding).fillMaxSize().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(32.dp))
-            Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(160.dp))
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
-            Text(
-                stringResource(R.string.tagline),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(24.dp))
+    Column(
+        Modifier.padding(contentPadding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), modifier = Modifier.weight(1f))
+            CircleIconButton(Icons.Rounded.Settings, stringResource(R.string.cd_settings), onOpenSettings)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold))
+        Text(stringResource(R.string.setup_body), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-            when {
-                !granted -> PermissionCard { launcher.launch(REQUIRED_PERMISSIONS) }
-                !state.bluetoothOn -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.bt_off), style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) {
-                        Text(stringResource(R.string.open_bt_settings))
-                    }
-                    TextButton(onClick = onStartScan) { Text(stringResource(R.string.try_again)) }
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Step(1, R.string.setup_step1, R.string.setup_step1_body)
+                Step(2, R.string.setup_step2, R.string.setup_step2_body)
+                Step(3, R.string.setup_step3, R.string.setup_step3_body)
+            }
+        }
+
+        when {
+            !granted -> PermissionCard { launcher.launch(REQUIRED_PERMISSIONS) }
+            !state.bluetoothOn -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(stringResource(R.string.bt_off), style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) {
+                    Text(stringResource(R.string.open_bt_settings))
                 }
-                else -> {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.nearby_devices), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        if (state.scanning) LoadingIndicator(Modifier.size(32.dp))
-                        else TextButton(onClick = onStartScan) { Text(stringResource(R.string.scan_again)) }
+                TextButton(onClick = onStartScan) { Text(stringResource(R.string.try_again)) }
+            }
+            else -> {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    SectionLabel(stringResource(R.string.nearby_devices), Modifier.weight(1f))
+                    if (state.scanning) {
+                        LoadingIndicator(Modifier.size(28.dp))
+                        Text(stringResource(R.string.scanning), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        TextButton(onClick = onStartScan) { Text(stringResource(R.string.scan_again)) }
                     }
-                    if (state.devices.isEmpty()) {
-                        Text(
-                            stringResource(if (state.scanning) R.string.scan_hint else R.string.no_device_found),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(top = 24.dp),
-                        )
-                    }
-                    LazyColumn(
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(state.devices, key = { it.address }) { d -> DeviceRow(d) { onSelect(d) } }
-                    }
+                }
+                if (state.devices.isEmpty()) {
+                    Text(
+                        stringResource(if (state.scanning) R.string.scan_hint else R.string.no_device_found),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    )
+                }
+                // Closest first.
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    state.devices.sortedByDescending { it.rssi }.forEach { d -> key(d.address) { DeviceRow(d) { onSelect(d) } } }
                 }
             }
         }
@@ -135,8 +152,21 @@ fun ConnectScreen(
 }
 
 @Composable
+private fun Step(n: Int, title: Int, body: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+            Text("$n", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold), color = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        Column {
+            Text(stringResource(title), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text(stringResource(body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 private fun PermissionCard(onGrant: () -> Unit) {
-    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surface) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(stringResource(R.string.allow_nearby), style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
@@ -154,7 +184,7 @@ private fun PermissionCard(onGrant: () -> Unit) {
 
 @Composable
 private fun DeviceRow(device: ScannedDevice, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                 Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(56.dp))

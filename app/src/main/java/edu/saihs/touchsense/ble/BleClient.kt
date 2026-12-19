@@ -68,7 +68,7 @@ class BleClient(private val context: Context) {
         }
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val name = result.scanRecord?.deviceName ?: result.device.name ?: "TouchSense"
+                val name = result.scanRecord?.deviceName ?: result.device.name ?: "Touch Sensor"
                 trySend(ScannedDevice(result.device.address, name, result.rssi))
             }
 

@@ -14,9 +14,14 @@ Ported from `esp32s3_mlx90640_web`; the web dashboard is replaced by BLE.
 - Board: **ESP32-S3** with Arduino-ESP32 core **3.x** (tested 3.3.12). The bundled
   `BLE` library runs on NimBLE on the S3.
 - Library: **Adafruit MLX90640** (+ Adafruit BusIO).
-- Open `TouchSense/TouchSense.ino` in the Arduino IDE, or:
+- Target board: **Seeed XIAO ESP32S3 Sense** (`config.h` switches pins and LED for it).
+  In the Arduino IDE pick *XIAO_ESP32S3* with *PSRAM: OPI PSRAM*, or:
   ```sh
-  arduino-cli compile --fqbn esp32:esp32:esp32s3 firmware/TouchSense
+  arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32S3:PSRAM=opi firmware/TouchSense
+  ```
+- The ESP32-S3-DevKitC-1 still works:
+  ```sh
+  arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc firmware/TouchSense
   ```
 - No camera yet? Set `SIMULATE_SENSOR 1` in `config.h` (or pass
   `--build-property "compiler.cpp.extra_flags=-DSIMULATE_SENSOR=1"`) for a
@@ -43,7 +48,7 @@ left motor driver on GPIO 4, right on GPIO 5. Never connect a bare motor directl
 
 ## Testing with nRF Connect
 
-1. Serial (115200): `Motor test: left/right`, `BLE advertising as TouchSense-XXXX`.
+1. Serial (115200): `Motor test: left/right`, `BLE advertising as Touch Sensor-XXXX`.
 2. Connect, enable notifications on `…0002` (status, 2 Hz) and `…0003` (alert).
 3. Write `01 88 13` to `…0004` → trigger 50.00 °C (survives reboot).
 4. Write `04` → motor self-test.

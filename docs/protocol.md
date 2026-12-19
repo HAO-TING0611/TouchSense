@@ -13,7 +13,7 @@ All multi-byte integers are **little-endian**. Temperatures are **°C × 100** a
 
 ## Advertising
 
-- Name: `TouchSense-XXXX` (last two bytes of the BT MAC, hex)
+- Name: `Touch Sensor-XXXX` (last two bytes of the BT MAC, hex)
 - Advertised service UUID: the TouchSense service below (apps filter scans by it)
 
 ## GATT

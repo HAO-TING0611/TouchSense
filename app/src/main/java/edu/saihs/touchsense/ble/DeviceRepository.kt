@@ -32,6 +32,17 @@ sealed interface ConnectionState {
 
 data class SavedDevice(val address: String, val name: String)
 
+/** Result of asking for the latest thermal frame (developer sensor view). */
+sealed interface LiveFrame {
+    data object NotConnected : LiveFrame
+    /** The Touch Sensor is not on the phone's hotspot yet (frames come over Wi-Fi). */
+    data object NoWifi : LiveFrame
+    data object NoPermission : LiveFrame
+    data object Failed : LiveFrame
+    /** 32x24 frame in °C x100, row-major. */
+    class Ok(val frame: ShortArray) : LiveFrame
+}
+
 /**
  * App-wide owner of the TouchSense link: remembers the chosen device, keeps it
  * connected (with backoff), turns notifications into [status] and stored alerts,
@@ -236,6 +247,18 @@ class DeviceRepository(
         }
     }
 
+    /** Fetches the latest thermal frame over Wi-Fi. */
+    suspend fun liveFrame(): LiveFrame {
+        if (_connection.value != ConnectionState.Connected) return LiveFrame.NotConnected
+        val ip = _info.value?.ip
+        if (ip == null || _status.value?.wifiState != edu.saihs.touchsense.model.WifiState.CONNECTED) return LiveFrame.NoWifi
+        if (!snapshots.hasPermission()) return LiveFrame.NoPermission
+        val r = snapshots.liveFrame(ip) as? SnapshotClient.Result.Ok ?: return LiveFrame.Failed
+        val frame = ShortArray(r.bytes.size / 2)
+        java.nio.ByteBuffer.wrap(r.bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(frame)
+        return LiveFrame.Ok(frame)
+    }
+
     /** Called when the local network permission was just granted. */
     fun retrySnapshots() {
         scope.launch { fetchPendingSnapshots() }
@@ -259,7 +282,7 @@ class DeviceRepository(
 
     private fun loadDevice(): SavedDevice? {
         val address = prefs.getString(KEY_ADDRESS, null) ?: return null
-        return SavedDevice(address, prefs.getString(KEY_NAME, null) ?: "TouchSense")
+        return SavedDevice(address, prefs.getString(KEY_NAME, null) ?: "Touch Sensor")
     }
 
     private companion object {

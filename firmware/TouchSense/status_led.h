@@ -1,6 +1,10 @@
 #pragma once
-// Onboard LED shows the BLE link: blinking = waiting for the phone, solid = connected.
+// Onboard LED shows the link to the phone:
+//                          RGB (DevKitC)     single color (XIAO Sense)
+//   waiting for the phone  blinking blue     fast blink
+//   BLE, no hotspot yet    blinking green    slow blink
+//   BLE + hotspot          solid green       solid
 #include <Arduino.h>
 
 void statusLedBegin();
-void statusLedUpdate(bool connected);   // call often from loop()
+void statusLedUpdate(bool bleConnected, bool wifiConnected);   // call often from loop()

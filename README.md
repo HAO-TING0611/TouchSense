@@ -16,7 +16,7 @@ nearby, and an Android app shows the device status and alert history.
 2. Flash `firmware/TouchSense/TouchSense.ino` (ESP32-S3, Arduino-ESP32 core 3.x,
    library **Adafruit MLX90640**).
 3. Build and run the app: `./gradlew :app:installDebug` (Android 16+).
-4. In the app, allow Bluetooth access, pick your `TouchSense-XXXX` device, and you're connected.
+4. In the app, allow Bluetooth access, pick your `Touch Sensor-XXXX` device, and you're connected.
 
 BLE carries status, alerts and settings. Large data (thermal frames, alert
 snapshots) will go over Wi-Fi through the phone's hotspot; that part is still in progress.
@@ -47,6 +47,21 @@ snapshots) will go over Wi-Fi through the phone's hotspot; that part is still in
    Battery ───┤ GPIO 1     │  (later, via 1:2 divider)
               └────────────┘
 ```
+
+**Seeed XIAO ESP32S3 Sense** (the target board): build for `XIAO_ESP32S3` and the firmware
+picks these pins automatically. The camera, microSD slot (D2, D8–D10) and user LED (GPIO 21)
+are already wired on the board, so keep those free.
+
+| Signal | XIAO pin | GPIO |
+|---|---|---|
+| MLX SDA | D4 | 5 |
+| MLX SCL | D5 | 6 |
+| Motor L (through a driver!) | D0 | 1 |
+| Motor R (through a driver!) | D1 | 2 |
+| Battery (later, 1:2 divider from BAT+) | D3 | 4 |
+
+The XIAO's LED is single color: fast blink = waiting for the phone, slow blink = Bluetooth
+connected but not on the hotspot, solid = both connected.
 
 All pins can be changed in `firmware/TouchSense/config.h`.
 
