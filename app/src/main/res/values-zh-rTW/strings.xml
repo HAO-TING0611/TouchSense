@@ -253,11 +253,8 @@
     <string name="setup_title">找到你的 Touch Sense</string>
     <string name="setup_body">開啟裝置並讓手機靠近。透過藍牙配對，不需要輸入任何代碼。</string>
     <string name="setup_step1">開啟裝置</string>
-    <string name="setup_step1_body">按住按鈕直到燈號開始呼吸閃爍</string>
     <string name="setup_step2">靠近手機</string>
-    <string name="setup_step2_body">距離手機約 1 公尺內</string>
     <string name="setup_step3">點選下方裝置</string>
-    <string name="setup_step3_body">最近的裝置會排在最前面</string>
     <string name="scanning">搜尋中</string>
     <plurals name="alerts_week">
         <item quantity="other">過去 7 天 %d 則</item>

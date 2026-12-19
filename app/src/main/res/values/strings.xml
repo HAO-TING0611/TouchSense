@@ -255,11 +255,8 @@
     <string name="setup_title">Find your Touch Sense</string>
     <string name="setup_body">Turn it on and keep your phone close. Pairing happens over Bluetooth — no codes to type.</string>
     <string name="setup_step1">Turn it on</string>
-    <string name="setup_step1_body">Hold the button until the light breathes</string>
     <string name="setup_step2">Bring it close</string>
-    <string name="setup_step2_body">Within about 1 m of your phone</string>
     <string name="setup_step3">Tap it below</string>
-    <string name="setup_step3_body">The closest device is listed first</string>
     <string name="scanning">Scanning</string>
     <plurals name="alerts_week">
         <item quantity="one">%d in the last 7 days</item>

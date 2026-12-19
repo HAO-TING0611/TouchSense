@@ -107,9 +107,9 @@ fun ConnectScreen(
 
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Step(1, R.string.setup_step1, R.string.setup_step1_body)
-                Step(2, R.string.setup_step2, R.string.setup_step2_body)
-                Step(3, R.string.setup_step3, R.string.setup_step3_body)
+                Step(1, R.string.setup_step1)
+                Step(2, R.string.setup_step2)
+                Step(3, R.string.setup_step3)
             }
         }
 
@@ -152,15 +152,12 @@ fun ConnectScreen(
 }
 
 @Composable
-private fun Step(n: Int, title: Int, body: Int) {
+private fun Step(n: Int, title: Int) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
             Text("$n", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold), color = MaterialTheme.colorScheme.onPrimaryContainer)
         }
-        Column {
-            Text(stringResource(title), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-            Text(stringResource(body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(stringResource(title), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
     }
 }
 
