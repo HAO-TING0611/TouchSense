@@ -45,18 +45,25 @@ snapshots) will go over Wi-Fi through the phone's hotspot; that part is still in
 
 ### Pin summary
 
+```mermaid
+flowchart LR
+    CAM["MLX90640 thermal camera<br/>(3.3 V only)"]
+    ESP["<b>ESP32-S3</b><br/><br/>3V3 · GND<br/>GPIO 8 · SDA<br/>GPIO 9 · SCL<br/>GPIO 4 · motor L<br/>GPIO 5 · motor R<br/>GPIO 1 · battery"]
+    DL["Motor driver (left)"]
+    DR["Motor driver (right)"]
+    ML(["Left motor"])
+    MR(["Right motor"])
+    BAT["LiPo + 100k / 100k divider<br/>(not fitted yet)"]
+
+    CAM -- "VIN → 3V3, GND → GND" --- ESP
+    CAM -- "SDA → GPIO 8" --- ESP
+    CAM -- "SCL → GPIO 9" --- ESP
+    ESP -- "GPIO 4 → IN" --> DL --> ML
+    ESP -- "GPIO 5 → IN" --> DR --> MR
+    BAT -. "midpoint → GPIO 1" .-> ESP
 ```
-                 ESP32-S3
-              ┌────────────┐
-   3V3 ───────┤ 3V3        │
-   GND ───────┤ GND        │
-   MLX SDA ───┤ GPIO 8     │
-   MLX SCL ───┤ PIO 9     │
-   Motor L ───┤ GPIO 4     │  (through a driver!)
-   Motor R ───┤ GPIO 5     │  (through a driver!)
-   Battery ───┤ GPIO 1     │  (later, via 1:2 divider)
-              └────────────┘
-```
+
+Every part also shares **GND** with the ESP32-S3. Never wire a motor straight to a GPIO: always go through a driver (see [Vibration motors](#2-vibration-motors)).
 
 **Seeed XIAO ESP32S3 Sense** (the target board): build for `XIAO_ESP32S3` and the firmware
 picks these pins automatically. The camera, microSD slot (D2, D8–D10) and user LED (GPIO 21)
