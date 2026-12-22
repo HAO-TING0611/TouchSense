@@ -1,0 +1,56 @@
+# 影像端韌體（感測頭 XIAO ESP32S3 Sense）
+
+開 Wi-Fi，把相機影像送給手機（WebSocket 82），並在手機（WebSocket 81）與 DevKit（UART）之間轉送封包。不辨識、不判斷。協定見 `protocol/PROTOCOL.md`。還沒有手機時，用 `tools/pc_vision` 的電腦程式代替。
+
+| 位置 | 內容 |
+| --- | --- |
+| `src/core/relay.*` | 轉送規則、心跳、相機設定檢查，不含 Arduino 函式，可以在電腦上測試 |
+| `src/core/protocol.h`、`packet.*` | 和 `firmware/sensor/src/core` 完全相同的副本。Arduino 不能跨資料夾共用原始碼；改的時候兩邊一起改，測試會檢查 |
+| `src/hal/` | 相機、Wi-Fi、兩個 WebSocket 伺服器、手機測試頁（HTTP 80） |
+| `web/test.html` | 手機測試頁。改完要執行 `py -3 web/build.py` 產生 `src/hal/page.h`，忘記的話 `test\run.cmd` 會失敗 |
+| `src/config.h` | 腳位、熱點預設值、相機方向 |
+
+## 電腦測試
+
+```
+test\run.cmd
+```
+
+最後一項把這裡的轉送核心和手套的判斷核心接在一起，走完「手機 → XIAO → 手套警示」。
+
+## 手機測試頁
+
+手機連上手套的 Wi-Fi，用瀏覽器開 `http://192.168.4.1`，就能測感測器、震動、蜂鳴器、相機，也能找接觸不良。不用裝 App，電腦的瀏覽器也可以。DevKit 要燒 `sensor` 0.2.0 以上。
+
+- 手套一次只服務一個連線。測試頁、App、`tools/pc_vision` 會互相取代，不要同時開。
+- 手機可能會提示「這個 Wi-Fi 沒有網際網路」，選擇繼續使用。
+- 開發時可以直接用電腦開 `web/test.html`，再輸入手套的位址。
+
+## 編譯與燒錄
+
+開發板選項：XIAO_ESP32S3、PSRAM = OPI PSRAM。函式庫：WebSockets（Markus Sattler）。
+
+接 USB 之前先拔掉 JP2（8 芯線第 2 芯的 3V3）。
+
+## 序列埠指令（115200）
+
+| 指令 | 作用 |
+| --- | --- |
+| `all` | 檢查相機、Wi-Fi、和 DevKit 的連線，結果是 `@R 項目 PASS\|FAIL\|INFO 說明` |
+| `stream on`、`stream off` | 影像改從 USB 送出，Wi-Fi 不通時用 `測試面板.html` 看相機 |
+| `status` | 位址、手機與 DevKit 是否連上、相機幀率、壞幀與掉包數 |
+| `ssid 名稱`、`pw 密碼`，再 `mode sta` | 連到現有的 Wi-Fi。電腦不用換網路，適合開發 |
+| `mode ap` | 回到自己開熱點（預設）：`TouchSense-XXXX`，位址 `192.168.4.1` |
+| `appw 密碼` | 改熱點密碼，重新開機後生效 |
+
+連不上現有 Wi-Fi 時，15 秒後自動改開熱點。黃燈恆亮表示手機（或電腦）已連上控制連線，閃爍表示在等。
+
+## 低電量
+
+麵包板版的 DevKit 不能切斷 XIAO 的電源。DevKit 回報電量階段一以上超過 2 秒時，XIAO 自己關掉相機與 Wi-Fi，只留心跳；電量恢復 5 秒後重新開機。
+
+## 還沒確認的事
+
+- 熱點密碼（預設 `touchsense`）與頻道（6）還沒和組員定案。密碼寫在原始碼裡，公開之前要改。
+- 相機方向（`config.h` 的 `CAM_VFLIP`、`CAM_HMIRROR`）要裝上頭板後實際看。
+- 近距離（15 cm 以內）的影像清不清楚、連續送影像時 XIAO 的溫度。
