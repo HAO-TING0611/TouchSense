@@ -1,0 +1,19 @@
+// 麵包板版的腳位與安裝方向（來源：麵包板版_硬體佈局規劃.md 第 4 節）。接線改了只改這裡。
+#pragma once
+#include <stdint.h>
+
+constexpr uint8_t MOTOR_PIN[6] = {4, 5, 6, 7, 15, 16};   // 1–3 腕側、4–6 指尖側，都是拇指側 → 小指側
+constexpr uint8_t BUZZER_PIN = 14;
+constexpr uint8_t SDA0_PIN = 8, SCL0_PIN = 9;            // MLX90640 0x33、VL53L5CX 0x29
+constexpr uint8_t SDA1_PIN = 41, SCL1_PIN = 42;          // MAX17048 0x36、OLED 0x3C
+constexpr uint8_t XIAO_RX_PIN = 18, XIAO_TX_PIN = 17;    // 由 DevKit 這端看
+constexpr uint8_t CHG_PIN = 39, PGOOD_PIN = 38;          // 低電位 = 成立（選用線）
+constexpr uint8_t LED_PIN = 48;                          // DevKitC-1 v1.0；v1.1 是 38，會和 PGOOD 衝突
+
+constexpr uint32_t I2C0_HZ = 1000000;                    // 熱像 16 Hz 子頁要 1 MHz 才讀得完
+constexpr uint32_t XIAO_BAUD = 460800;
+constexpr uint32_t MOTOR_PWM_HZ = 20000;
+
+// 感測器原始順序 → 畫面座標（左上為 0）。左右以「戴右手、手背朝上」為準。
+constexpr bool THERMAL_FLIP_X = true, THERMAL_FLIP_Y = false;
+constexpr bool TOF_FLIP_X = true, TOF_FLIP_Y = false, TOF_SWAP_XY = false;
