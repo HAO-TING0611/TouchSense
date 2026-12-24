@@ -68,6 +68,7 @@ void setup() {
   houseBegin();
   xTaskCreatePinnedToCore(controlTask, "control", 8192, nullptr, 5, nullptr, 1);
   sensorsBegin();
+  oledSplash();                                // 螢幕初始化較慢，放在控制與感測任務啟動之後
   delay(300);
   outf("# TouchSense 感測端 %u.%u.%u，重啟原因 %d。輸入 help 看指令", ts::FW_MAJOR, ts::FW_MINOR, ts::FW_PATCH, (int)esp_reset_reason());
 }

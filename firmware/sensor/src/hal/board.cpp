@@ -2,6 +2,7 @@
 #include <Preferences.h>
 #include <U8g2lib.h>
 #include <Wire.h>
+#include "touchsense_logo.h"
 
 using namespace ts;
 
@@ -114,7 +115,12 @@ class OledOnWire1 : public U8G2 {
 };
 static OledOnWire1 oled;
 static bool oledOk = false;
-static uint32_t oledHoldAt = 0;                  // 測試畫面開始的時間，0 = 沒有在顯示
+static uint32_t oledHoldAt = 0, oledHoldMs = 0;  // 開機或測試畫面開始的時間（0 = 沒有在顯示）與停留多久
+
+static void oledHold(uint32_t ms) {
+  oledHoldAt = millis() | 1;
+  oledHoldMs = ms;
+}
 
 static bool oledReady() {
   bool there = ping(Wire1, 0x3C);
@@ -126,6 +132,14 @@ static bool oledReady() {
   return oledOk = there;
 }
 
+void oledSplash() {
+  if (!oledReady()) return;
+  oled.clearBuffer();
+  oled.drawXBMP(0, 0, 128, 64, touchsense_logo);
+  oled.sendBuffer();
+  oledHold(2000);
+}
+
 bool oledTest() {
   oledOk = false;                                // 重新初始化，才測得到中途換過或重插的螢幕
   if (!oledReady()) return false;
@@ -134,7 +148,7 @@ bool oledTest() {
   oled.drawStr(34, 28, "TouchSense");
   oled.drawStr(28, 46, "OLED TEST OK");
   oled.sendBuffer();
-  oledHoldAt = millis() | 1;
+  oledHold(5000);
   return true;
 }
 
@@ -157,7 +171,7 @@ static void oledTick() {
     else snprintf(l[4], 24, "%s", glove.alerts() ? "!! DANGER !!" : glove.connected() ? "Phone OK" : "No phone");
   }
   if (!there) return;
-  if (oledHoldAt && millis() - oledHoldAt < 5000) return;
+  if (oledHoldAt && millis() - oledHoldAt < oledHoldMs) return;
   oledHoldAt = 0;
   oled.clearBuffer();
   for (int i = 0; i < 5; i++) oled.drawStr(0, 11 + i * 12, l[i]);

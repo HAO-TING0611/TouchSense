@@ -13,5 +13,5 @@ constexpr uint8_t LED_PIN = 21;                         // 板載黃燈，低電
 constexpr char AP_PASS_DEFAULT[] = "touchsense";
 constexpr uint8_t AP_CHANNEL = 6;
 
-// 相機裝上頭板後，影像要轉成「從手背往前看」的方向（PROTOCOL.md 第 7.9 節）。還沒在實機確認。
-constexpr bool CAM_VFLIP = false, CAM_HMIRROR = false;
+// 相機裝上頭板後，影像要轉成「從手背往前看」的方向（PROTOCOL.md 第 7.9 節）。2026-12-23 用實拍的文字確認要上下翻。
+constexpr bool CAM_VFLIP = true, CAM_HMIRROR = false;

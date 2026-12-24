@@ -1,7 +1,7 @@
 // I2C0 上的兩顆感測器，各用一個任務。
 // 熱像函式庫讀一幀會等 125 ms，和 ToF 放在同一個任務會讓 ToF 資料超過 200 ms 的期限；
 // 匯流排底層每次傳輸都有上鎖，可以輪流使用；但 TwoWire 物件的接收緩衝區沒有保護，
-// 所以兩個任務「一定要」各用自己的物件（熱像用 Wire、ToF 用 tofWire），不然會讀到對方的資料。
+// 所以兩個任務「一定要」各用自己的物件（熱像用 thermalWire、ToF 用 tofWire），不然會讀到對方的資料。
 #include <Adafruit_MLX90640.h>
 #include <SparkFun_VL53L5CX_Library.h>
 #include <Wire.h>
@@ -36,6 +36,18 @@ class SecondWire : public TwoWire {
     return got;
   }
 };
+// 熱像函式庫等下一個子頁時會不停讀狀態暫存器（2 byte，bit 3 = 有新資料），白白佔住匯流排。
+// 還沒好就先睡 2 ms 再讓它問。其他 2 byte 的讀取偶爾也會多睡一次，每個子頁最多約 6 ms，趕得上 62.5 ms 的週期
+class ThermalWire : public SecondWire {
+ public:
+  using SecondWire::requestFrom;
+  size_t requestFrom(uint8_t addr, size_t len, bool stop) override {
+    size_t got = SecondWire::requestFrom(addr, len, stop);
+    if (len == 2 && got == 2 && !(rxBuffer[1] & 0x08)) vTaskDelay(pdMS_TO_TICKS(2));
+    return got;
+  }
+};
+static ThermalWire thermalWire;
 static SecondWire tofWire, scanWire;            // scanWire 給測試掃描用，理由相同
 
 // 讀 1 byte 判斷裝置在不在。不用「空寫入」：在這個核心版本會間隔回報假的回應
@@ -143,6 +155,7 @@ static void tofTask(void*) {
             valid += mm[y * 8 + x] != 0;
           }
           tofValid = valid;
+          if (TOF_GLARE_FIX) dropWindowGlare(mm);
           track(tofStats, last);
           alive = millis();
           { GloveGuard g; glove.onTof(millis(), mm); }
@@ -164,9 +177,9 @@ static Adafruit_MLX90640 mlx;
 static float frame[768];
 
 static bool startThermal() {
-  if (!present(Wire, 0x33)) return false;
+  if (!present(thermalWire, 0x33)) return false;
   thermalStats.inits = thermalStats.inits + 1;
-  if (!mlx.begin(MLX90640_I2CADDR_DEFAULT, &Wire)) return false;
+  if (!mlx.begin(MLX90640_I2CADDR_DEFAULT, &thermalWire)) return false;
   mlx.setMode(MLX90640_CHESS);
   mlx.setResolution(MLX90640_ADC_18BIT);
   mlx.setRefreshRate(MLX90640_16_HZ);            // 16 Hz 子頁 = 8 Hz 完整畫面
@@ -209,11 +222,13 @@ static void thermalTask(void*) {
       bad = millis() - t0 > 400 ? bad + 1 : 0;
       uint16_t broken = 0;
       float sum = 0;
+      if (THERMAL_TURNED) for (int i = 0; i < 768; i++) c100[i] = TEMP_INVALID;
       for (int i = 0; i < 768; i++) {
         float t = frame[i];
         int x = THERMAL_FLIP_X ? 31 - i % 32 : i % 32, y = THERMAL_FLIP_Y ? 23 - i / 32 : i / 32;
+        int at = THERMAL_TURNED ? thermalUpright(i) : y * 32 + x;
         bool good = !isnan(t) && t >= -40 && t <= 300;
-        c100[y * 32 + x] = good ? (int16_t)lroundf(t * 100) : TEMP_INVALID;
+        if (at >= 0) c100[at] = good ? (int16_t)lroundf(t * 100) : TEMP_INVALID;
         if (good) sum += t; else broken++;
       }
       thermalBad = broken;
@@ -322,6 +337,8 @@ void sensorsBegin() {
     return;
   }
   busBegin();
+  thermalWire.attach();
+  thermalWire.setTimeOut(50);
   tofWire.attach();
   tofWire.setTimeOut(50);
   scanWire.attach();

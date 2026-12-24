@@ -2,12 +2,22 @@
 
 namespace ts {
 
+// 每個位元組的 CRC 先在編譯時算好，執行時查表：熱像封包 1.5 KB，逐位元算會在鎖裡拖住控制迴圈
+struct CrcTable {
+  uint16_t v[256];
+  constexpr CrcTable() : v() {
+    for (int i = 0; i < 256; i++) {
+      uint16_t c = (uint16_t)(i << 8);
+      for (int b = 0; b < 8; b++) c = (uint16_t)((c & 0x8000) ? (c << 1) ^ 0x1021 : c << 1);
+      v[i] = c;
+    }
+  }
+};
+static constexpr CrcTable CRC_TABLE;
+
 uint16_t crc16(const uint8_t* data, size_t len) {
   uint16_t crc = 0xFFFF;
-  for (size_t i = 0; i < len; i++) {
-    crc ^= (uint16_t)(data[i] << 8);
-    for (int b = 0; b < 8; b++) crc = (uint16_t)((crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1);
-  }
+  for (size_t i = 0; i < len; i++) crc = (uint16_t)(crc << 8 ^ CRC_TABLE.v[(crc >> 8) ^ data[i]]);
   return crc;
 }
 

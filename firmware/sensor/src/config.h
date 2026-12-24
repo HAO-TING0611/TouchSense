@@ -15,5 +15,10 @@ constexpr uint32_t XIAO_BAUD = 460800;
 constexpr uint32_t MOTOR_PWM_HZ = 20000;
 
 // 感測器原始順序 → 畫面座標（左上為 0）。左右以「戴右手、手背朝上」為準。
+// 熱像模組橫著鎖在前殼時，感測元件的 32 格長邊其實是上下方向（2026-12-23 手勢實錄確認），韌體轉 90° 成正的。
+// 32×24 放不下轉過的 24×32：上下各裁 4 格，左右各補 4 欄無效。模組改直放時設成 false，改用下面兩個翻轉。
+constexpr bool THERMAL_TURNED = true;
 constexpr bool THERMAL_FLIP_X = true, THERMAL_FLIP_Y = false;
-constexpr bool TOF_FLIP_X = true, TOF_FLIP_Y = false, TOF_SWAP_XY = false;
+constexpr bool TOF_FLIP_X = false, TOF_FLIP_Y = true, TOF_SWAP_XY = true;   // 2026-12-23 用手勢實錄確認：模組裝上後是轉 90° 的
+// 暫時處理（2026-12-23）：ToF 沒貼平前殼，畫面下半部一直讀到窗口邊緣（約 1–6 cm）。機構修好後改回 false，代價見 dropWindowGlare
+constexpr bool TOF_GLARE_FIX = true;

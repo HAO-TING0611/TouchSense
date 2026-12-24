@@ -1,3 +1,4 @@
+#include <math.h>
 // 電腦上跑的測試：不需要開發板。執行 test\run.cmd。
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,6 +110,14 @@ struct Sim {
 TEST(crc_reference_values) {
   CHECK(crc16((const uint8_t*)"123456789", 9) == 0x29B1);
   CHECK(crc16(nullptr, 0) == 0xFFFF);
+  uint8_t d[1540];                                 // 查表要和逐位元算的結果相同
+  uint16_t slow = 0xFFFF;
+  for (size_t i = 0; i < sizeof(d); i++) {
+    d[i] = (uint8_t)rand();
+    slow ^= (uint16_t)(d[i] << 8);
+    for (int b = 0; b < 8; b++) slow = (uint16_t)((slow & 0x8000) ? (slow << 1) ^ 0x1021 : slow << 1);
+    CHECK(crc16(d, i + 1) == slow);
+  }
   const uint8_t g[] = {0x22, 0x13, 0x01, 0x00, 0xFF};
   CHECK(crc16(g, 5) == 0xF480);
 }
@@ -208,7 +217,8 @@ TEST(nav_distance_and_side) {
     for (int r = 0; r < 8; r++) mm[r * 8 + col] = 240;
     Nav n; for (int i = 0; i < 3; i++) n = f.update(mm);
     CHECK(n.mm == 240);
-    CHECK(n.side == (col < 3 ? LEFT : col > 4 ? RIGHT : MIDDLE));
+    float x = TOF_X_MM + n.mm * tanf((col - 3.5f) * 0.0981748f + TOF_YAW_DEG * 0.0174533f);   // 離手中心幾 mm
+    CHECK(n.side == (x < -SIDE_MM ? LEFT : x > SIDE_MM ? RIGHT : MIDDLE));
   }
   NavFilter f; uint16_t far[64], glitch[64];
   for (int i = 0; i < 64; i++) far[i] = glitch[i] = 600;
@@ -226,6 +236,92 @@ TEST(temperature_ignores_one_bad_pixel) {
   CHECK(readTemp(c).hot == 7000 && readTemp(c).hotSide == RIGHT);
   for (int i = 0; i < 768; i++) c[i] = TEMP_INVALID;
   CHECK(readTemp(c).hot == TEMP_INVALID);
+}
+
+TEST(thermal_module_turned_90_degrees_is_shown_upright) {
+  int16_t c[768];
+  for (int i = 0; i < 768; i++) c[i] = TEMP_INVALID;
+  int kept = 0;
+  for (int i = 0; i < 768; i++) {
+    int at = thermalUpright(i);
+    if (at < 0) continue;
+    CHECK(at < 768 && c[at] == TEMP_INVALID);           // 每一格最多放一個像素
+    c[at] = 2500;
+    kept++;
+  }
+  CHECK(kept == 24 * 24);
+  for (int y = 0; y < 24; y++)
+    for (int x = 0; x < 32; x++) CHECK((c[y * 32 + x] == TEMP_INVALID) == (x < 4 || x >= 28));
+  // 原始順序的第幾列 = 畫面的左右，第幾欄 = 畫面的上下
+  CHECK(thermalUpright(0 * 32 + 4) == 0 * 32 + 4);      // 左上
+  CHECK(thermalUpright(23 * 32 + 27) == 23 * 32 + 27);  // 右下
+  CHECK(thermalUpright(12 * 32 + 3) == -1 && thermalUpright(12 * 32 + 28) == -1);
+  c[thermalUpright(20 * 32 + 16)] = c[thermalUpright(20 * 32 + 17)] = 7000;
+  CHECK(readTemp(c).hot == 7000 && readTemp(c).hotSide == RIGHT);
+  c[thermalUpright(20 * 32 + 16)] = c[thermalUpright(20 * 32 + 17)] = 2500;
+  c[thermalUpright(2 * 32 + 16)] = c[thermalUpright(2 * 32 + 17)] = 7000;
+  CHECK(readTemp(c).hotSide == LEFT);
+}
+
+TEST(window_glare_is_dropped_but_a_near_object_is_kept) {
+  const uint16_t real[64] = {                              // 2026-12-23 實錄，前方沒有近的東西
+    922, 1237, 1762, 1761, 1768, 1772, 1782, 0,     975, 1341, 1735, 1737, 1736, 1737, 1751, 1723,
+    1011, 1629, 1713, 1703, 1708, 1714, 1719, 1735, 503, 1457, 1643, 1648, 561, 529, 517, 1590,
+    505, 1392, 1000, 517, 56, 527, 519, 1545,       499, 684, 35, 52, 49, 51, 493, 1297,
+    447, 90, 84, 102, 98, 81, 77, 1199,             30, 31, 43, 52, 56, 42, 48, 0};
+  uint16_t mm[64];
+  memcpy(mm, real, sizeof mm);
+  dropWindowGlare(mm);
+  uint16_t nearest = 9999;
+  for (int i = 0; i < 64; i++) {
+    CHECK(mm[i] == 0 || mm[i] == real[i]);
+    if (i < 32) CHECK(mm[i] == real[i]);
+    if (mm[i] && mm[i] < nearest) nearest = mm[i];
+  }
+  CHECK(nearest == 447);
+  memcpy(mm, real, sizeof mm);
+  for (int y = 0; y < 8; y++) for (int x = 3; x < 8; x++) mm[y * 8 + x] = 45;   // 真的有東西貼到 4.5 cm
+  uint16_t before[64];
+  memcpy(before, mm, sizeof mm);
+  dropWindowGlare(mm);
+  CHECK(!memcmp(mm, before, sizeof mm));
+  for (int i = 0; i < 64; i++) mm[i] = i == 40 ? 150 : 1500;                    // 沒有反光時，下方的近物照樣保留
+  dropWindowGlare(mm);
+  CHECK(mm[40] == 150);
+}
+
+TEST(bottle_on_a_table_is_found_instead_of_the_table) {
+  const uint16_t real[64] = {                              // 2026-12-23 實錄（中位數）：瓶子約 23.5 cm 在左邊，後面白板 44 cm，下面是桌面
+    440, 387, 237, 254, 428, 441, 443, 447,
+    443, 351, 239, 266, 430, 444, 446, 448,
+    445, 318, 238, 267, 435, 449, 450, 452,
+    449, 322, 234, 271, 436, 451, 454, 457,
+    438, 270, 234, 260, 278, 435, 444, 450,
+    264, 241, 224, 233, 257, 286, 305, 324,
+    190, 182, 183, 188, 188, 189, 199, 209,
+    79, 80, 125, 120, 106, 94, 98, 0};
+  NavFilter f;
+  Nav n;
+  for (int k = 0; k < 10; k++) n = f.update(real);
+  CHECK(n.mm >= 224 && n.mm <= 245);
+  CHECK(n.side == LEFT);
+  uint16_t mm[64];
+  for (int i = 0; i < 64; i++) mm[i] = 300;                // 正面的平板不是桌面，要保留
+  dropTable(mm);
+  for (int i = 0; i < 64; i++) CHECK(mm[i] == 300);
+  for (int i = 0; i < 64; i++) mm[i] = i >= 48 && i % 8 >= 3 && i % 8 <= 5 ? 90 : 0;   // 從下方伸進來的東西，兩列都看到
+  dropTable(mm);
+  CHECK(mm[52] == 90 && mm[60] == 90);
+}
+
+TEST(side_is_judged_from_the_middle_of_the_hand) {
+  const struct { int col, mm; Side side; } T[] = {{3, 200, LEFT}, {5, 200, MIDDLE}, {7, 200, MIDDLE}, {5, 600, MIDDLE}, {7, 600, RIGHT}, {0, 600, LEFT}};
+  for (auto& t : T) {
+    NavFilter f; Nav n; uint16_t mm[64] = {};
+    for (int y = 1; y < 4; y++) mm[y * 8 + t.col] = (uint16_t)t.mm;
+    for (int k = 0; k < 5; k++) n = f.update(mm);
+    CHECK(n.side == t.side);
+  }
 }
 
 // ------------------------------------------------------------------ 警示
@@ -362,6 +458,24 @@ TEST(rule4_unconfirmed_objects_feel_different) {
   CHECK(s.count(PAT_UNKNOWN_OBJECT, t0) > 0 && s.count(PAT_NAV, t0 + 300) == 0 && s.events(EVT_UNKNOWN_OBJECT, t0) == 1);
   s.connect(); t0 = s.t; s.run(3000);
   CHECK(s.count(PAT_UNKNOWN_OBJECT, t0) == 0 && s.count(PAT_NAV, t0) > 0);
+}
+
+TEST(grasp_feedback_is_strong_enough_to_feel) {
+  for (int unconfirmed = 0; unconfirmed < 2; unconfirmed++) {
+    Sim s; s.boot(); if (!unconfirmed) s.connect();
+    s.dist = 120; s.run(1000);
+    int on[6] = {}, longest = 0;
+    for (int k = 0; k < 600; k++) {                                          // 3 秒，一步 5 ms
+      s.step();
+      int n = 0;
+      for (int i = 0; i < 6; i++) {
+        if (s.out.duty[i]) { n++; on[i]++; CHECK(s.out.duty[i] == s.g.dutyCap()); } else on[i] = 0;
+        if (on[i] > longest) longest = on[i];
+      }
+      CHECK(n <= 1);                                                         // 一次一顆，不會和六顆一起震的警示搞混
+    }
+    CHECK(longest * 5 >= 190 && longest * 5 <= 210);
+  }
 }
 
 TEST(rule5_random_run_keeps_one_pattern_and_silence) {

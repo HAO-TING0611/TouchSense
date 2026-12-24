@@ -9,6 +9,10 @@ enum Side : uint8_t { LEFT, MIDDLE, RIGHT };
 constexpr uint16_t DIST_NONE = 0xFFFF;     // 沒有目標
 constexpr uint16_t NAV_MAX_MM = 800;       // 輔助抓取的範圍 5–80 cm
 
+// ToF 相對手中心的位置（右手、手背朝上，負 = 拇指側 = 左）：設計值 36 mm；朝左歪是 2026-12-23 用兩段瓶子錄影量的，ToF 重新固定後要重量
+constexpr float TOF_X_MM = -36.0f, TOF_YAW_DEG = -7.0f;
+constexpr float SIDE_MM = 35.0f;           // 物體中心離手中心超過這個距離才算左或右
+
 struct Nav {
   uint16_t mm = DIST_NONE;                 // 最近距離（最近 3 幀的中位數）
   Side side = MIDDLE;
@@ -20,6 +24,8 @@ class NavFilter {
  private:
   uint16_t hist_[3] = {DIST_NONE, DIST_NONE, DIST_NONE};
   uint8_t at_ = 0;
+  bool seen_ = false;
+  float x_ = 0;                            // 平滑後的物體中心，離手中心幾 mm，負 = 左
   Nav out_;
 };
 
@@ -27,6 +33,21 @@ struct Temp {
   int16_t hot = TEMP_INVALID, cold = TEMP_INVALID;   // °C × 100
   Side hotSide = MIDDLE;
 };
+// 熱像模組轉了 90° 時：原始順序第 i 個像素放到畫面的哪一格；-1 = 在裁掉的上下邊緣。第 0–3、28–31 欄沒有資料
+inline int thermalUpright(int i) {
+  int x = i / 32 + 4, y = i % 32 - 4;
+  return y >= 0 && y < 24 ? y * 32 + x : -1;
+}
+
+// 丟掉下半部（第 4–7 列）的窗口反光：60 mm 以下的格子，以及緊鄰它們、200 mm 以下的格子。
+// 上半部有 3 格以上在 200 mm 內 = 真的有東西靠近，全部保留。代價：只從下方靠近、20 cm 內的東西可能看不到
+void dropWindowGlare(uint16_t mm[64]);
+
+// 找最近物體之前，先拿掉下方的桌面：第 5、6 列（從 0 算）的讀值排成一個往前延伸的平面時，平面上和平面下的格子都設成 0。
+// 最下面一列要和上一列看到同樣的東西才算數（那一列最容易讀到窗口邊緣）。
+// 代價：平放在桌上、很矮的東西會和桌面一起被拿掉。只改 mm 這一份，送給手機的距離圖不受影響
+void dropTable(uint16_t mm[64]);
+
 // 取第 2 熱與第 2 冷的像素：單一壞點或讀取雜訊不會變成警示
 Temp readTemp(const int16_t c100[768]);
 

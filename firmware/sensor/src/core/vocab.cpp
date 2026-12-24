@@ -4,7 +4,9 @@
 namespace ts {
 
 static const uint16_t S = 150, L = 500;
-static const uint8_t SOFT = 180;                // 常態回饋比警示輕（約 70 %）
+// 輔助抓取一下 200 ms、和警示同樣出力。原本 150 ms、70 %，2026-12-21 實機完全感覺不到。
+// 一次只震一顆，警示是六顆一起，所以還是分得出來。
+static const uint16_t G = 200;
 
 static Phrase make(uint8_t pattern, uint8_t prio, uint8_t detail, uint8_t strength = 255) {
   Phrase p;
@@ -86,13 +88,13 @@ Phrase phraseNav(const Nav& nav, bool near, bool unconfirmed) {
   uint16_t gap = near ? 150 : nav.mm <= 300 ? 300 : 600;
   uint8_t tip = nav.side == LEFT ? M_TIP_L : nav.side == RIGHT ? M_TIP_R : M_TIP_M;
   if (near && unconfirmed) {                    // 安全規則 4：沒經過視覺確認的近物，多一下腕側脈衝
-    Phrase p = make(PAT_UNKNOWN_OBJECT, 3, nav.side, SOFT);
-    p.add(tip, S, gap);
-    p.add(M_WRIST_M, S, gap);
+    Phrase p = make(PAT_UNKNOWN_OBJECT, 3, nav.side);
+    p.add(tip, G, gap);
+    p.add(M_WRIST_M, G, gap);
     return p;
   }
-  Phrase p = make(PAT_NAV, 3, nav.side, SOFT);
-  p.add(tip, S, gap);
+  Phrase p = make(PAT_NAV, 3, nav.side);
+  p.add(tip, G, gap);
   return p;
 }
 

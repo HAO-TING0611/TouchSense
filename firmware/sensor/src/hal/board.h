@@ -40,6 +40,7 @@ void houseTick(uint32_t now);                    // 在 loop() 呼叫：電量�
 void i2c1Begin();
 void batteryTick();                              // 立刻讀一次電量計，結果放進 glove
 bool gaugeRead(uint8_t reg, uint16_t* out);      // 讀電量計（0x36）的一個 16 位元暫存器
+void oledSplash();                               // 開機畫面（Logo）停留約 2 秒，之後 houseTick() 換成狀態畫面
 bool oledTest();                                 // 顯示測試畫面 5 秒。沒有回應時回傳 false
 void ledHold(uint32_t rgb, uint32_t ms);         // 暫時改用指定的顏色，0 ms = 恢復
 
