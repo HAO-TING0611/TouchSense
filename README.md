@@ -83,7 +83,7 @@ App 連著模擬的手套，鏡頭裡的場景是電腦繪製的。
 
 需要 Android 16 以上的手機。這是開發版，不是正式版本。
 
-1. 用手機下載 **[TouchSense.apk](https://github.com/HAO-TING0611/TouchSense/releases/download/app-v1.0/TouchSense.apk)**（約 140 MB）。
+1. 用手機下載 **[TouchSense.apk](https://github.com/HAO-TING0611/TouchSense/releases/download/app-v1.0/TouchSense.apk)**（約 95 MB）。
 2. 下載完打開檔案。手機詢問時，允許這個瀏覽器安裝應用程式，再按「安裝」。
 3. 打開手套，在 App 按「開始連線」，同意加入手套的熱點 `TouchSense-XXXX`。
 
