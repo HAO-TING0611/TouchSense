@@ -2,7 +2,6 @@ package edu.saihs.touchsense.ui.glove
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.toArgb
 import edu.saihs.touchsense.fusion.Fusion
 import edu.saihs.touchsense.fusion.FusionCalib
@@ -10,8 +9,8 @@ import edu.saihs.touchsense.fusion.FusionFrame
 import edu.saihs.touchsense.fusion.Images
 import edu.saihs.touchsense.link.DeviceRepository
 import edu.saihs.touchsense.model.GloveFunction
+import edu.saihs.touchsense.model.HeatLevels
 import edu.saihs.touchsense.model.Severity
-import edu.saihs.touchsense.scene.HeatLevels
 import edu.saihs.touchsense.scene.HeatMap
 import edu.saihs.touchsense.scene.Scene
 import edu.saihs.touchsense.scene.SceneFinder
@@ -73,8 +72,8 @@ class MarkedPicture(
 /** One camera picture with everything the processor worked out for it, ready for the graphics chip. */
 class FusionPicture(
     val frame: FusionFrame,
-    /** Red, green, blue of the camera picture, and in the fourth byte [FusionFrame.guide]. */
-    val rgba: ByteArray,
+    /** As the camera sent it, with its lens distortion. */
+    val bitmap: Bitmap,
     val arrivedNs: Long,
     val work: Work,
 )
@@ -85,6 +84,8 @@ class FusionPicture(
  * recognition runs once per picture, whatever it is for.
  */
 class LiveFusion(private val repo: DeviceRepository, val calibration: FusionCalibration) {
+    val lens = Lens(calibration.calib.camera)
+
     /**
      * Pictures with their marks, one every [everyMs] at most. When the recognition only runs for the screen, it looks
      * for things every [lookMs].
@@ -100,36 +101,21 @@ class LiveFusion(private val repo: DeviceRepository, val calibration: FusionCali
     }
 
     /** Every picture with its distances and temperatures, for [FusionRenderer]. */
-    fun fused(): Flow<FusionPicture> {
-        val buffers = arrayOfNulls<ByteArray>(5)    // the ones before may still wait for the screen or be read by the renderer
-        var count = 0
-        return fuse(repo.video, 0, { it }) { _, one ->
-            val i = count++ % buffers.size
-            val rgba = buffers[i]?.takeIf { it.size == one.argb.size * 4 } ?: ByteArray(one.argb.size * 4).also { buffers[i] = it }
-            for (k in one.argb.indices) {
-                val c = one.argb[k]
-                rgba[k * 4] = (c shr 16).toByte()
-                rgba[k * 4 + 1] = (c shr 8).toByte()
-                rgba[k * 4 + 2] = c.toByte()
-                rgba[k * 4 + 3] = one.frame.guide[k]
-            }
-            FusionPicture(one.frame, rgba, one.arrivedNs, one.work(null, null))
-        }
-    }
+    fun fused(): Flow<FusionPicture> = fuse(repo.video, 0, { it }) { _, one -> FusionPicture(one.frame, one.bitmap, one.arrivedNs, one.work(null, null)) }
 
     /** What is switched on, and the glove's own limits, now. */
     private fun settings(): SceneSettings {
         val on = repo.functions.value.orEmpty()
-        val levels = repo.status.value?.let { HeatLevels(it.triggerC, it.warningC, it.criticalC, it.coldC) }
+        val levels = repo.status.value?.levels
         return SceneSettings(
             temperature = GloveFunction.TEMPERATURE in on && levels != null, grasp = GloveFunction.GRASP in on, sharp = GloveFunction.SHARP in on,
-            levels ?: HeatLevels(100f, 100f, 100f, 0f), repo.sharpLimit,
+            levels ?: HeatLevels.DEFAULT, repo.sharpLimit,
         )
     }
 
     /** One fused picture on its way to the screen. */
     private class One(
-        val bitmap: Bitmap, val argb: IntArray, val frame: FusionFrame, val thermal: FloatArray?, val arrivedNs: Long, private val ms: Int, private val fps: Float,
+        val bitmap: Bitmap, val frame: FusionFrame, val thermal: FloatArray?, val arrivedNs: Long, private val ms: Int, private val fps: Float,
     ) {
         fun work(recognitionMs: Int?, markMs: Int?) =
             Work(frame.ageTofS?.let { (it * 1000).toInt() }, frame.ageThermalS?.let { (it * 1000).toInt() }, recognitionMs, ms, markMs, fps)
@@ -157,7 +143,7 @@ class LiveFusion(private val repo: DeviceRepository, val calibration: FusionCali
             repo.thermal.collect { heat ->
                 val t = System.nanoTime() / 1e9
                 val c = heat?.celsius()
-                samples.send { if (c != null) it.pushThermal(c, t); thermal = c }
+                samples.send { if (c != null) it.pushThermal(c, t) else it.forgetThermal(); thermal = c }
             }
         }
         source.collect { item ->
@@ -165,7 +151,7 @@ class LiveFusion(private val repo: DeviceRepository, val calibration: FusionCali
             // A little early is on time: the pictures don't come at an even pace.
             if (p.arrivedNs - last < everyMs * 900_000) return@collect
             val start = System.nanoTime()
-            val bitmap = BitmapFactory.decodeByteArray(p.frame.jpeg, 0, p.frame.jpeg.size) ?: return@collect
+            val bitmap = p.bitmap ?: return@collect
             val w = bitmap.width
             val h = bitmap.height
             if (w % Fusion.LOW_SCALE != 0 || h % Fusion.LOW_SCALE != 0 || w < 64 || h < 48) return@collect
@@ -177,7 +163,7 @@ class LiveFusion(private val repo: DeviceRepository, val calibration: FusionCali
             val frame = fusion.render(gray, p.arrivedNs / 1e9)
             if (last != 0L) (1e9f / (p.arrivedNs - last)).let { fps = if (fps == 0f) it else fps * 0.8f + it * 0.2f }
             last = p.arrivedNs
-            send(use(item, One(bitmap, argb, frame, thermal, p.arrivedNs, ms(start), fps)))
+            send(use(item, One(bitmap, frame, thermal, p.arrivedNs, ms(start), fps)))
         }
     }.conflate().flowOn(Dispatchers.Default.limitedParallelism(1))     // the fusion keeps state between the three kinds of data
 

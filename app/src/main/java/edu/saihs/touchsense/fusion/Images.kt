@@ -7,17 +7,18 @@ import kotlin.math.floor
  * Pictures are one byte per pixel (0-255), row by row.
  */
 internal object Images {
-    /** Luminance of ARGB pixels, as OpenCV's BGR2GRAY rounds it. */
+    /** Luminance of a color (0xRRGGBB, what is above that doesn't matter), as OpenCV's BGR2GRAY rounds it. */
+    fun luma(rgb: Int) = ((rgb shr 16 and 0xFF) * 9798 + (rgb shr 8 and 0xFF) * 19235 + (rgb and 0xFF) * 3735 + 16384) shr 15
+
     fun gray(argb: IntArray, out: ByteArray) {
-        for (i in argb.indices) {
-            val p = argb[i]
-            out[i] = (((p shr 16 and 0xFF) * 9798 + (p shr 8 and 0xFF) * 19235 + (p and 0xFF) * 3735 + 16384) shr 15).toByte()
-        }
+        for (i in argb.indices) out[i] = luma(argb[i]).toByte()
     }
 
-    /** Gaussian blur with σ = 1 pixel: OpenCV's 7-tap kernel in 1/256, mirrored at the borders. */
-    fun blur(src: ByteArray, w: Int, h: Int): ByteArray {
-        val rows = IntArray(w * h)
+    /**
+     * Gaussian blur with σ = 1 pixel: OpenCV's 7-tap kernel in 1/256, mirrored at the borders. [rows]: room for one
+     * number per pixel, which a caller with many pictures can use again.
+     */
+    fun blur(src: ByteArray, w: Int, h: Int, rows: IntArray): ByteArray {
         for (y in 0 until h) {
             val row = y * w
             for (x in 0 until w) {
@@ -27,10 +28,12 @@ internal object Images {
             }
         }
         val out = ByteArray(w * h)
+        val from = IntArray(KERNEL.size)     // where the rows begin that this one is made of
         for (y in 0 until h) {
+            for (k in from.indices) from[k] = mirror(y + k - 3, h) * w
             for (x in 0 until w) {
                 var sum = 0
-                for (k in -3..3) sum += KERNEL[k + 3] * rows[mirror(y + k, h) * w + x]
+                for (k in from.indices) sum += KERNEL[k] * rows[from[k] + x]
                 out[y * w + x] = ((sum + 32768) shr 16).toByte()
             }
         }

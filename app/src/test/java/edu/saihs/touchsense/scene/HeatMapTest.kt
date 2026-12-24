@@ -1,7 +1,8 @@
 package edu.saihs.touchsense.scene
 
+import edu.saihs.touchsense.model.Box
+import edu.saihs.touchsense.model.HeatLevels
 import edu.saihs.touchsense.model.Severity
-import edu.saihs.touchsense.vision.Box
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

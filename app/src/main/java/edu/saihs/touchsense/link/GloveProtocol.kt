@@ -1,7 +1,9 @@
 package edu.saihs.touchsense.link
 
+import edu.saihs.touchsense.model.Detection
+import edu.saihs.touchsense.model.Direction
 import edu.saihs.touchsense.model.Hazard
-import edu.saihs.touchsense.vision.Detection
+import edu.saihs.touchsense.model.Motor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -41,6 +43,9 @@ object GloveProtocol {
     const val P_BUZZER = 0x0A
     const val P_ALL = 0xFF
 
+    /** The result code of a setting that was stored as asked. */
+    const val RES_OK = 0
+
     const val TEST_ALL = 0x01
     const val TEST_MOTOR = 0x10
     const val TEST_MOTOR_SEQUENCE = 0x11
@@ -50,18 +55,11 @@ object GloveProtocol {
     const val VERDICT_LOOK = 3       // done, but only a person can tell whether it worked
     const val VERDICT_REJECTED = 5
 
-    /** Limits for the alert levels. The glove takes 25-150 °C; the critical level is only used in the app. */
-    const val TRIGGER_MIN_C = 25f
-    const val TRIGGER_MAX_C = 149f
-    const val LEVEL_MAX_C = 151f
-    const val COLD_MIN_C = -20f
-    const val COLD_MAX_C = 20f
-
     /** The firmware takes a near distance of 5-100 cm, but guides the hand only within 80 cm. */
     const val NEAR_MIN_CM = 5
     const val NEAR_MAX_CM = 80
 
-    /** The firmware takes a motor strength of 64-255. */
+    /** The firmware takes a motor strength of 64-255. It is a step between two voltages, not a duty: Glove::settingDuty in glove.cpp. */
     const val STRENGTH_MIN = 64
     const val STRENGTH_MAX = 255
 
@@ -83,8 +81,8 @@ object GloveProtocol {
 
     enum class TempLevel { HOT, VERY_HOT, COLD }
 
-    /** A temperature warning on the glove started or ended. */
-    data class TempAlert(val level: TempLevel, val on: Boolean, val temp: Int)
+    /** A temperature warning on the glove started or ended. [distanceMm]: to the nearest object. */
+    data class TempAlert(val level: TempLevel, val on: Boolean, val temp: Int, val distanceMm: Int? = null)
 
     /** A sharp object came close. [hazard] is null when the glove names one this app does not know. */
     data class SharpAlert(val hazard: Hazard?, val distanceMm: Int?)
@@ -140,8 +138,9 @@ object GloveProtocol {
     /**
      * Null when the frame has no usable pixels. An unusable pixel takes the value of the nearest usable one in its row: a
      * single broken one, or the four columns at each side that a thermal camera mounted sideways leaves empty.
+     * [was] and [distanceMm]: see [Heat].
      */
-    fun parseThermal(p: ByteArray): Heat? {
+    fun parseThermal(p: ByteArray, was: Direction = Direction.AHEAD, distanceMm: Int? = null): Heat? {
         if (p.size < Heat.PIXELS * 2) return null
         val frame = ShortArray(Heat.PIXELS)
         le(p).asShortBuffer().get(frame)
@@ -152,7 +151,7 @@ object GloveProtocol {
             val from = (row until row + Heat.WIDTH).filter { usable[it] }
             for (i in row until row + Heat.WIDTH) if (!usable[i]) frame[i] = frame[from.minByOrNull { abs(it - i) } ?: any]
         }
-        return Heat(frame, usable)
+        return Heat(frame, usable, was, distanceMm)
     }
 
     fun parseDistance(p: ByteArray): IntArray? {
@@ -171,14 +170,17 @@ object GloveProtocol {
             4 -> TempLevel.COLD
             else -> return null
         }
-        return TempAlert(level, on, le(p).getShort(8).toInt())
+        return TempAlert(level, on, le(p).getShort(8).toInt(), eventDistance(p))
     }
 
     /** Null for every event that is not the start of a sharp-object warning. */
     fun parseSharpAlert(p: ByteArray): SharpAlert? {
         if (p.size < EVENT_SIZE || p[4].toInt() != 1 || p[5].toInt() != 1) return null    // EVT_ALERT_ON, ALERT_SHARP
-        return SharpAlert(Hazard.fromCode(p[6].toInt()), (le(p).getShort(10).toInt() and 0xFFFF).takeIf { it in 1 until 0xFFFF })
+        return SharpAlert(Hazard.fromCode(p[6].toInt()), eventDistance(p))
     }
+
+    /** How far away the nearest object was when the glove began or ended a warning; null when it did not know. */
+    private fun eventDistance(p: ByteArray): Int? = (le(p).getShort(10).toInt() and 0xFFFF).takeIf { it in 1 until 0xFFFF }
 
     /** A message on WebSocket 82; it has no type or length field. */
     fun parseVideo(data: ByteArray): VideoFrame? =
@@ -198,8 +200,13 @@ object GloveProtocol {
         return out.array()
     }
 
-    fun parseParam(p: ByteArray): ParamValue? =
-        if (p.size < 8) null else ParamValue(p[0].toInt() and 0xFF, p[1].toInt() and 0xFF, le(p).getInt(4))
+    fun parseParam(p: ByteArray): ParamValue? {
+        if (p.size < 8) return null
+        val id = p[0].toInt() and 0xFF
+        val value = le(p).getInt(4)
+        // Older firmware still counts two motors that the glove does not have any more.
+        return ParamValue(id, p[1].toInt() and 0xFF, if (id == P_MOTOR_MASK) value and Motor.ALL else value)
+    }
 
     fun parseTestResult(p: ByteArray): TestResult? =
         if (p.size < 4) null

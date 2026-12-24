@@ -1,7 +1,7 @@
 package edu.saihs.touchsense.scene
 
+import edu.saihs.touchsense.model.Box
 import edu.saihs.touchsense.model.Thing
-import edu.saihs.touchsense.vision.Box
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

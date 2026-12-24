@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import edu.saihs.touchsense.R
+import edu.saihs.touchsense.link.Heat
 import edu.saihs.touchsense.model.Alert
 import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.model.Severity
@@ -32,16 +33,15 @@ import edu.saihs.touchsense.ui.components.SampleData
 import edu.saihs.touchsense.ui.components.Signs
 import edu.saihs.touchsense.ui.components.TwoNumbers
 import edu.saihs.touchsense.ui.components.fullTimestamp
-import edu.saihs.touchsense.ui.components.rememberBeat
 import edu.saihs.touchsense.ui.components.rememberDateTexts
 import edu.saihs.touchsense.ui.glove.codeOf
 import edu.saihs.touchsense.ui.theme.AppTheme
 import edu.saihs.touchsense.ui.theme.TouchSenseTheme
 import kotlin.math.roundToInt
 
-/** One alert: what it was, where, when, and what the hand felt. [motors]: the ones the glove has (Motor masks). */
+/** One alert: what it was, where, when, and what the hand felt. */
 @Composable
-fun AlertDetailScreen(alert: Alert?, motors: Int = Motor.SIX, onBack: () -> Unit = {}, onDelete: () -> Unit = {}, contentPadding: PaddingValues = PaddingValues()) {
+fun AlertDetailScreen(alert: Alert?, onBack: () -> Unit = {}, onDelete: () -> Unit = {}, contentPadding: PaddingValues = PaddingValues()) {
     val word = alert?.let { stringResource(it.severity.labelRes) }
     CardPage(
         contentPadding,
@@ -51,9 +51,9 @@ fun AlertDetailScreen(alert: Alert?, motors: Int = Motor.SIX, onBack: () -> Unit
                 val sharp = alert.severity == Severity.SHARP
                 val cold = alert.severity == Severity.COLD
                 val tone = AppTheme.extended.severity(alert.severity).text
-                val image = alert.snapshot?.takeIf { it.size == FRAME_W * FRAME_H }
-                if (image != null && !sharp) HeatVision(image, markColdest = cold)
-                TwoNumbers(top = if (image != null && !sharp) 8.dp else 20.dp) {
+                val image = alert.snapshot?.takeIf { it.size == Heat.PIXELS }
+                if (image != null) HeatVision(image, range = remember(image) { measuredRange(image) }, markColdest = cold)
+                TwoNumbers(top = if (image != null) 8.dp else 20.dp) {
                     if (sharp) {
                         Number(stringResource(alert.hazard?.labelRes ?: R.string.severity_sharp), null, word.orEmpty(), tone)
                         alert.distanceMm?.let { Number("${(it / 10f).roundToInt()}", stringResource(R.string.unit_cm), stringResource(R.string.away)) }
@@ -72,7 +72,7 @@ fun AlertDetailScreen(alert: Alert?, motors: Int = Motor.SIX, onBack: () -> Unit
             if (alert != null) InfoCard {
                 NoteRow(fullTimestamp(alert.timestampMillis, rememberDateTexts()), null) { Box(Modifier.width(50.dp), Alignment.Center) { Icon(Signs.clock, null, Modifier.size(24.dp)) } }
                 val buzz = remember(alert.severity) { buzzOf(alert.severity) }
-                NoteRow(stringResource(R.string.felt_then), stringResource(codeOf(alert.severity))) { HandMap(buzz, rememberBeat(buzz), motors) }
+                NoteRow(stringResource(R.string.felt_then), stringResource(codeOf(alert.severity))) { HandMap(buzz, Motor.ALL) }
             }
         },
     )

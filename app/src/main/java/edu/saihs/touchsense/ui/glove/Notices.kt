@@ -48,31 +48,27 @@ import edu.saihs.touchsense.ui.components.SensorHeadSign
 import edu.saihs.touchsense.ui.components.SignalSign
 import edu.saihs.touchsense.ui.components.Signs
 import edu.saihs.touchsense.ui.components.isWide
-import edu.saihs.touchsense.ui.components.rememberBeat
 import kotlinx.coroutines.delay
 
-/** Why there is no link, or what helps. What was known just before it broke tells a weak signal from an empty battery. */
+/** Why there is no link, or what helps. What was known just before it broke tells a weak signal from a low battery. */
 @StringRes
 fun whyOffline(g: GloveState): Int {
     val last = g.last
     return when {
         g.problem != null && (g.problem != LinkProblem.HOTSPOT_NOT_JOINED || last == null) -> g.problem.textRes
         last == null -> R.string.offline_body
-        (last.batteryPercent ?: 100) < NEARLY_EMPTY -> R.string.lost_battery
+        last.lowBattery -> R.string.lost_battery
         last.signal == null -> R.string.offline_body
         last.signal.weak -> R.string.lost_weak
         else -> R.string.lost_fine
     }
 }
 
-/** The glove switches itself off soon after this. */
-private const val NEARLY_EMPTY = 8
-
 /** What does not work, where on the glove, and what the hand has to do without. */
 @Composable
 fun FaultNote(fault: Fault, onClick: (() -> Unit)?) = NoteRow(stringResource(fault.title), stringResource(fault.text), onClick) {
     when (fault) {
-        Fault.NO_SENSOR_BOARD -> SensorHeadSign({ PartLook.UNKNOWN })
+        Fault.INCOMPATIBLE, Fault.NO_SENSOR_BOARD, Fault.TESTING -> SensorHeadSign({ PartLook.UNKNOWN })
         Fault.WEAK_SIGNAL -> Beside { SignalSign(1, Modifier.size(31.dp, 23.dp)) }
         Fault.TOO_SLOW, Fault.TOO_DARK -> Beside { Icon(Signs.eyeHalf, null, Modifier.size(32.dp)) }
         Fault.NO_RECOGNITION -> Beside { Icon(Signs.eyeClosed, null, Modifier.size(32.dp)) }
@@ -108,7 +104,7 @@ fun FeltLine(g: GloveState, h: Headline) {
         Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 16.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
     ) {
-        HandMap(felt.buzz, rememberBeat(felt.buzz), s.motors)
+        HandMap(felt.buzz, s.motors)
         Text(if (why == null) word else stringResource(R.string.word_means, word, why), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
     }
 }
@@ -118,7 +114,7 @@ fun FeltLine(g: GloveState, h: Headline) {
 fun OfflineCard(g: GloveState, onReconnect: () -> Unit) {
     val searching = g.connection == ConnectionState.Connecting
     MainCard {
-        QuietGlove(Modifier.fillMaxWidth().height(if (isWide()) 150.dp else 230.dp), searching = searching, motors = Motor.fitted(g.motors))
+        QuietGlove(Modifier.fillMaxWidth().height(if (isWide()) 150.dp else 230.dp), searching = searching)
         Column(Modifier.fillMaxWidth().padding(start = 22.dp, top = 8.dp, end = 22.dp, bottom = 22.dp), Arrangement.spacedBy(4.dp)) {
             Text(stringResource(if (searching) R.string.searching_title else R.string.offline_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             Text(stringResource(if (searching) R.string.searching_body else whyOffline(g)), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -129,7 +125,7 @@ fun OfflineCard(g: GloveState, onReconnect: () -> Unit) {
 
 /** The glove as a picture: pale while nobody hears from it. While the phone is [searching] for it, its parts light up in turn. */
 @Composable
-fun QuietGlove(modifier: Modifier = Modifier, alive: Boolean = false, searching: Boolean = false, motors: Int = Motor.SIX) {
+fun QuietGlove(modifier: Modifier = Modifier, alive: Boolean = false, searching: Boolean = false) {
     val loaded = rememberGloveModel()
     var failed by remember { mutableStateOf(false) }
     var step by remember { mutableIntStateOf(0) }
@@ -141,6 +137,6 @@ fun QuietGlove(modifier: Modifier = Modifier, alive: Boolean = false, searching:
             val colors = modelColors(alive).let { if (searching) it.copy(tone = MaterialTheme.colorScheme.primaryContainer) else it }
             val density = LocalDensity.current.density
             ModelView(model, { ModelScene(WHOLE_GLOVE, colors, density, lifted = lit?.let { mapOf(it to 1f) }.orEmpty()) }, { failed = true }, Modifier.fillMaxSize())
-        } else if (loaded != null) GloveDrawing({ if (alive || it == lit) PartLook.FINE else PartLook.UNKNOWN }, battery = null, motors)
+        } else if (loaded != null) GloveDrawing({ if (alive || it == lit) PartLook.FINE else PartLook.UNKNOWN }, battery = null, Motor.ALL)
     }
 }

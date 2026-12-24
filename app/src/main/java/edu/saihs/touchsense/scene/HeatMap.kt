@@ -2,21 +2,11 @@ package edu.saihs.touchsense.scene
 
 import edu.saihs.touchsense.fusion.FusionFrame
 import edu.saihs.touchsense.fusion.FusionShade
+import edu.saihs.touchsense.model.Box
+import edu.saihs.touchsense.model.HeatLevels
 import edu.saihs.touchsense.model.Severity
-import edu.saihs.touchsense.vision.Box
 import kotlin.math.max
 import kotlin.math.min
-
-/** The glove's temperature levels in °C: dangerous from [cautionC] up and from [coldC] down. */
-class HeatLevels(val cautionC: Float, val warningC: Float, val criticalC: Float, val coldC: Float) {
-    fun of(c: Float): Severity? = when {
-        c >= criticalC -> Severity.CRITICAL
-        c >= warningC -> Severity.WARNING
-        c >= cautionC -> Severity.CAUTION
-        c <= coldC -> Severity.COLD
-        else -> null
-    }
-}
 
 /** For sorting: heat before cold, as on the home page, and the hotter level first. */
 internal val Severity.rank get() = if (isHeat) code + 1 else 0
@@ -57,6 +47,13 @@ class HeatMap private constructor(
         var right = -1
         var bottom = -1
         val outline = Lines()
+
+        fun add(x: Int, y: Int, c: Float) {
+            peak = if (hot) max(peak, c) else min(peak, c)
+            pixels++
+            left = min(left, x); right = max(right, x)
+            top = min(top, y); bottom = max(bottom, y)
+        }
 
         fun near(r: Region) = max(left - r.right, r.left - right) <= NEAR && max(top - r.bottom, r.top - bottom) <= NEAR
 
@@ -106,6 +103,7 @@ class HeatMap private constructor(
         internal fun of(temp: FloatArray, w: Int, h: Int, l: HeatLevels): HeatMap {
             val hot = area(temp, w, h) { it >= l.cautionC }
             val cold = area(temp, w, h) { it <= l.coldC }
+            if (hot == null && cold == null) return HeatMap(w, h, ByteArray(w * h), IntArray(w * h), emptyList())     // the usual case
 
             // Connected pixels beyond a level are one place. Tiny ones are dropped.
             val region = IntArray(w * h)
@@ -113,29 +111,17 @@ class HeatMap private constructor(
             val found = ArrayList<Region>()
             for ((area, isHot) in listOf(hot to true, cold to false)) if (area != null) for (start in temp.indices) {
                 if (region[start] != 0 || area[start] < HALF) continue
+                val end = flood(start, w, queue) { i ->
+                    val mine = region[i] == 0 && area[i] >= HALF
+                    if (mine) region[i] = found.size + 1
+                    mine
+                }
                 val r = Region(isHot)
-                var end = 0
-                fun visit(i: Int) {
-                    if (region[i] != 0 || area[i] < HALF) return
-                    region[i] = found.size + 1
-                    queue[end++] = i
+                for (k in 0 until end) {
+                    val i = queue[k]
+                    if (end >= MIN_PIXELS) r.add(i % w, i / w, temp[i]) else { area[i] = 0f; region[i] = 0 }
                 }
-                visit(start)
-                var at = 0
-                while (at < end) {
-                    val i = queue[at++]
-                    val x = i % w
-                    val y = i / w
-                    r.peak = if (isHot) max(r.peak, temp[i]) else min(r.peak, temp[i])
-                    r.left = min(r.left, x); r.right = max(r.right, x)
-                    r.top = min(r.top, y); r.bottom = max(r.bottom, y)
-                    if (x > 0) visit(i - 1)
-                    if (x < w - 1) visit(i + 1)
-                    if (y > 0) visit(i - w)
-                    if (y < h - 1) visit(i + w)
-                }
-                r.pixels = end
-                if (end >= MIN_PIXELS) found += r else for (k in 0 until end) { area[queue[k]] = 0f; region[queue[k]] = 0 }
+                if (end >= MIN_PIXELS) found += r
             }
 
             // The thermal camera can't tell places apart that lie this close together.
@@ -178,37 +164,27 @@ class HeatMap private constructor(
          * is inside, and from [HALF] on it belongs to the area. Null when there are none.
          */
         private inline fun area(temp: FloatArray, w: Int, h: Int, inside: (Float) -> Boolean): FloatArray? {
-            val a = FloatArray(temp.size)
-            var any = false
-            for (i in temp.indices) if (inside(temp[i])) { a[i] = 1f; any = true }
-            if (!any) return null
-            closeHoles(a, w, h)
+            if (temp.none(inside)) return null
+            val a = FloatArray(temp.size) { if (inside(temp[it])) 1f else 0f }
+            closeHoles(a, w)
             repeat(2) { blur(a, w, h) }
             return a
         }
 
         /** Fills what is not inside but surrounded by it, up to [MAX_HOLE] pixels. */
-        private fun closeHoles(a: FloatArray, w: Int, h: Int) {
+        private fun closeHoles(a: FloatArray, w: Int) {
             val seen = BooleanArray(a.size) { a[it] != 0f }
             val queue = IntArray(a.size)
             for (start in a.indices) {
                 if (seen[start]) continue
-                var end = 0
-                fun visit(i: Int) { if (!seen[i]) { seen[i] = true; queue[end++] = i } }
-                visit(start)
-                var at = 0
-                var open = false
-                while (at < end) {
-                    val i = queue[at++]
-                    val x = i % w
-                    val y = i / w
-                    if (x == 0 || y == 0 || x == w - 1 || y == h - 1) open = true
-                    if (x > 0) visit(i - 1)
-                    if (x < w - 1) visit(i + 1)
-                    if (y > 0) visit(i - w)
-                    if (y < h - 1) visit(i + w)
+                val end = flood(start, w, queue) { i ->
+                    val new = !seen[i]
+                    seen[i] = true
+                    new
                 }
-                if (!open && end <= MAX_HOLE) for (k in 0 until end) a[queue[k]] = 1f
+                // What reaches the picture's edge is not surrounded.
+                fun atEdge(i: Int) = i < w || i >= a.size - w || i % w == 0 || i % w == w - 1
+                if (end <= MAX_HOLE && (0 until end).none { atEdge(queue[it]) }) for (k in 0 until end) a[queue[k]] = 1f
             }
         }
 

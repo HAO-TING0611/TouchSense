@@ -1,70 +1,48 @@
 package edu.saihs.touchsense.vision
 
+import edu.saihs.touchsense.model.Box
+import edu.saihs.touchsense.model.Detection
 import edu.saihs.touchsense.model.Hazard
 import edu.saihs.touchsense.vision.VisionState.Step
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import mockwebserver3.MockResponse
-import mockwebserver3.MockWebServer
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import okio.ByteString.Companion.toByteString
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.concurrent.thread
 
 /** [SharpVision] with a real WebSocket server as the camera and a stand-in for the model. */
 class SharpVisionTest {
-    @Volatile private var running = true
-    @Volatile private var camera: WebSocket? = null
     @Volatile private var look: Look = Look.Clear(emptyList())
     @Volatile private var lookMs = 0L
     @Volatile private var closed = false
     @Volatile private var gone = false
     private val sent = CopyOnWriteArrayList<ByteArray>()
-    private val server = MockWebServer()
+    private val camera = FakeCamera()
     private val scope = CoroutineScope(Dispatchers.Default)
     private val eyes = object : SharpEyes {
-        override fun look(jpeg: ByteArray): Look { Thread.sleep(lookMs); return look }
+        override fun look(picture: SharpVision.Picture, keep: Boolean): Look { Thread.sleep(lookMs); return look }
         override fun close() { closed = true }
     }
 
     private fun box() = Box(0f, 0f, 1f, 1f)
     private fun id(result: ByteArray) = result[0].toInt() and 0xFF
 
-    @Before
-    fun start() {
-        val listener = object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { camera = webSocket }
-        }
-        repeat(3) { server.enqueue(MockResponse.Builder().webSocketUpgrade(listener).build()) }
-        server.start()
-        thread(isDaemon = true) {
-            var n = 0
-            while (running) {
-                camera?.send(ByteArray(20).also { it[0] = n++.toByte() }.toByteString())
-                Thread.sleep(20)
-            }
-        }
-    }
-
     @After
-    fun stop() { running = false; scope.cancel(); server.close() }
+    fun stop() { scope.cancel(); camera.close() }
 
     private fun test(vision: SharpVision, block: suspend () -> Unit) = runBlocking {
-        val job = scope.launch { vision.run("127.0.0.1", server.port) { 0.5f } }
+        val job = scope.launch { vision.run("127.0.0.1", camera.port) { 0.5f } }
         withTimeout(10_000) { block() }
         job.cancel()
         withTimeout(2_000) { job.join() }
@@ -90,7 +68,7 @@ class SharpVisionTest {
         var n = 0
         val scissors = Look.Clear(listOf(Detection(Hazard.SCISSORS, 0.8f, box())))
         val slow = object : SharpEyes {
-            override fun look(jpeg: ByteArray): Look { Thread.sleep(60); return if (gone || n++ % 2 == 0) look else scissors }
+            override fun look(picture: SharpVision.Picture, keep: Boolean): Look { Thread.sleep(60); return if (gone || n++ % 2 == 0) look else scissors }
             override fun close() {}
         }
         val v = SharpVision({ slow }, { sent.add(it) }, holdMs = 50)
@@ -136,13 +114,32 @@ class SharpVisionTest {
         lookMs = 100
         test(v) {
             v.state.first { it.step == Step.WATCHING }
-            val old = camera!!
-            camera = null
+            val old = camera.socket!!
+            camera.socket = null
             old.close(1001, null)
             v.state.first { it.step == Step.NO_VIDEO }
             v.state.first { it.step == Step.STARTING }      // pictures come again, the results do not count yet
             v.state.first { it.step == Step.WATCHING }
         }
+    }
+
+    /** Switched off and on again, the object from before may be long gone. */
+    @Test
+    fun forgetsWhatItSawWhenItEnds() = vision().let { v ->
+        look = Look.Clear(listOf(Detection(Hazard.SCISSORS, 0.8f, box())))
+        test(v) { v.state.first { it.seen != null } }
+        assertEquals(VisionState(), v.state.value)
+    }
+
+    /** The model holds a lot of memory outside of Java, which only close() gives back. */
+    @Test
+    fun closesTheModelWhenCancelledWhileItLoads() = runBlocking {
+        val loading = CompletableDeferred<Unit>()
+        val v = SharpVision({ loading.complete(Unit); Thread.sleep(200); eyes }, { true })
+        val job = scope.launch { v.run("127.0.0.1", camera.port) { 0.5f } }
+        withTimeout(2_000) { loading.await() }
+        job.cancelAndJoin()
+        assertTrue(closed)
     }
 
     @Test

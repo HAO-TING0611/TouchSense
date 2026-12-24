@@ -31,11 +31,12 @@ class FusionShade(private val f: FusionFrame) {
     internal val lutLum get() = t.lutLum
     internal val lutDepth get() = t.lutDepth
 
-    /** 1/Z at pixel ([x], [y]): Σ w · c · 1/Z ÷ Σ w · c over the 3x3 cells, c = confidence. */
-    fun inverseDepth(x: Int, y: Int): Float {
+    /**
+     * Gives the 3x3 cells around the cell of pixel ([x], [y]) to [use]: where each begins in the low-resolution maps, and
+     * its weight by position and brightness.
+     */
+    private inline fun around(x: Int, y: Int, use: (q: Int, w: Float) -> Unit) {
         val g = f.guide[y * f.width + x].toInt() and 0xFF
-        var num = 0f
-        var den = 0f
         for (dy in -1..1) {
             val qy = t.iy[y] + dy
             if (qy < 0 || qy >= f.lowH) continue
@@ -43,10 +44,18 @@ class FusionShade(private val f: FusionFrame) {
                 val qx = t.ix[x] + dx
                 if (qx < 0 || qx >= f.lowW) continue
                 val q = (qy * f.lowW + qx) * 4
-                val w = (t.wy[y * 3 + dy + 1] * t.wx[x * 3 + dx + 1]).toFloat() * t.lutLum[abs(g - f.depthLow[q + 2].toInt())]
-                num += w * f.depthLow[q]
-                den += w * f.depthLow[q + 1]
+                use(q, (t.wy[y * 3 + dy + 1] * t.wx[x * 3 + dx + 1]).toFloat() * t.lutLum[abs(g - f.depthLow[q + 2].toInt())])
             }
+        }
+    }
+
+    /** 1/Z at pixel ([x], [y]): Σ w · c · 1/Z ÷ Σ w · c over the 3x3 cells, c = confidence. */
+    fun inverseDepth(x: Int, y: Int): Float {
+        var num = 0f
+        var den = 0f
+        around(x, y) { q, w ->
+            num += w * f.depthLow[q]
+            den += w * f.depthLow[q + 1]
         }
         return if (den > 1e-6f) num / den else 0f
     }
@@ -57,26 +66,17 @@ class FusionShade(private val f: FusionFrame) {
         out.temp = Float.NaN
         out.hidden = false
         if (!f.hasThermal) return
-        val g = f.guide[y * f.width + x].toInt() and 0xFF
         val code = ThermalMap.depthCode(out.inv)
         var sumT = 0f
         var sumC = 0f
         var sumHidden = 0f
         var sumAll = 0f
-        for (dy in -1..1) {
-            val qy = t.iy[y] + dy
-            if (qy < 0 || qy >= f.lowH) continue
-            for (dx in -1..1) {
-                val qx = t.ix[x] + dx
-                if (qx < 0 || qx >= f.lowW) continue
-                val q = (qy * f.lowW + qx) * 4
-                val w = (t.wy[y * 3 + dy + 1] * t.wx[x * 3 + dx + 1]).toFloat() * t.lutLum[abs(g - f.depthLow[q + 2].toInt())] *
-                    t.lutDepth[abs(code - f.depthLow[q + 3].toInt())]
-                sumT += w * f.thermalLow[q]
-                sumC += w * f.thermalLow[q + 1]
-                sumHidden += w * f.thermalLow[q + 2]
-                sumAll += w
-            }
+        around(x, y) { q, near ->
+            val w = near * t.lutDepth[abs(code - f.depthLow[q + 3].toInt())]
+            sumT += w * f.thermalLow[q]
+            sumC += w * f.thermalLow[q + 1]
+            sumHidden += w * f.thermalLow[q + 2]
+            sumAll += w
         }
         out.hidden = sumHidden > 0.5f * sumAll
         if (sumC > 1e-6f && !out.hidden) out.temp = sumT / sumC
@@ -84,11 +84,11 @@ class FusionShade(private val f: FusionFrame) {
 
     /** The color (0xRRGGBB) of pixel ([x], [y]) whose camera color is [rgb]; [p] comes from [pixel]. */
     fun color(mode: FusionMode, x: Int, y: Int, rgb: Int, p: Pixel): Int {
-        if (mode == FusionMode.RGB || (mode != FusionMode.DEPTH && !f.hasThermal)) return rgb and 0xFFFFFF
-        val grey = ((rgb shr 16 and 0xFF) * 9798 + (rgb shr 8 and 0xFF) * 19235 + (rgb and 0xFF) * 3735 + 16384) shr 15
+        if (mode != FusionMode.DEPTH && !f.hasThermal) return rgb and 0xFFFFFF
+        val grey = Images.luma(rgb)
         if (mode == FusionMode.DEPTH) {
             if (p.inv <= 1e-8f) return triple((grey * 0.5).toInt())                    // no distance: the dark camera picture
-            val c = Palettes.turbo[255 - ThermalMap.depthCode(p.inv, DEPTH_NEAR_MM, DEPTH_FAR_MM)]
+            val c = Palettes.turbo[255 - ThermalMap.depthCode(p.inv, DEPTH_NEAR_MM, COLORS_PER_LN)]
             val borrowed = f.thermalLow[(t.iy[y] * f.lowW + t.ix[x]) * 4 + 3] > 0
             return if (borrowed) mix(c) { it * 0.55 + grey * 0.45 } else c
         }
@@ -133,7 +133,7 @@ class FusionShade(private val f: FusionFrame) {
         val wx = DoubleArray(width * 3) { near((it / 3 + 0.5) * lowW / width - 0.5 - (ix[it / 3] + it % 3 - 1)) }
         val wy = DoubleArray(height * 3) { near((it / 3 + 0.5) * lowH / height - 0.5 - (iy[it / 3] + it % 3 - 1)) }
         val lutLum = Fusion.rangeTable(options.sigmaLum)
-        val lutDepth = Fusion.rangeTable(options.sigmaDepth / (kotlin.math.ln(6000.0 / 30.0) / 255.0))
+        val lutDepth = Fusion.rangeTable(options.sigmaDepthCodes)
 
         private fun near(d: Double) = exp(-(d * d) / 2)
     }
@@ -142,6 +142,7 @@ class FusionShade(private val f: FusionFrame) {
         /** The ends of the distance scale in mm. */
         const val DEPTH_NEAR_MM = 80f
         const val DEPTH_FAR_MM = 4000f
+        private val COLORS_PER_LN = ThermalMap.codesPerLn(DEPTH_NEAR_MM, DEPTH_FAR_MM)
         /** Sum of the two Sobel gradients (1 2 1 weights, grey levels) from which a pixel counts as an edge. */
         const val EDGE = 100
     }

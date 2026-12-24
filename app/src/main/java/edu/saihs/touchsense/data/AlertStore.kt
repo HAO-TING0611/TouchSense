@@ -23,13 +23,13 @@ import java.nio.ByteOrder
 @Entity(tableName = "alerts")
 data class AlertEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    /** Alert id from the device; restarts at 1 on every device boot. Key for the Wi-Fi snapshot. */
-    @ColumnInfo(name = "device_alert_id") val deviceAlertId: Long,
+    /** Not used any more, always 0: the glove does not number its alerts. */
+    @ColumnInfo(name = "device_alert_id") val deviceAlertId: Long = 0,
     val severity: Int,
     val side: Int,
     @ColumnInfo(name = "max_temp_centi") val maxTempCenti: Int,
     @ColumnInfo(name = "timestamp_ms") val timestampMillis: Long,
-    /** 32x24 int16 little-endian frame, filled in once fetched over Wi-Fi. */
+    /** The thermal image of that moment, 32x24 int16 little-endian; null for sharp objects and in [AlertDao.observeAll]. */
     val snapshot: ByteArray? = null,
     /** Only for sharp objects. */
     val hazard: Int? = null,
@@ -38,7 +38,7 @@ data class AlertEntity(
     fun toAlert() = Alert(
         id = id,
         severity = Severity.fromCode(severity) ?: Severity.CAUTION,
-        side = Side.fromBits(side) ?: Side.BOTH,
+        side = Side.fromBits(side),
         maxTempC = maxTempCenti / 100f,
         timestampMillis = timestampMillis,
         snapshot = snapshot?.let { bytes ->
@@ -56,7 +56,11 @@ data class AlertEntity(
 
 @Dao
 interface AlertDao {
-    @Query("SELECT * FROM alerts ORDER BY timestamp_ms DESC")
+    /** Without the thermal images: 1.5 KB for each alert that no list shows. */
+    @Query(
+        "SELECT id, device_alert_id, severity, side, max_temp_centi, timestamp_ms, NULL AS snapshot, hazard, distance_mm " +
+            "FROM alerts ORDER BY timestamp_ms DESC",
+    )
     fun observeAll(): Flow<List<AlertEntity>>
 
     @Query("SELECT * FROM alerts WHERE id = :id")
@@ -70,9 +74,6 @@ interface AlertDao {
 
     @Query("SELECT * FROM alerts WHERE id = :id")
     suspend fun get(id: Long): AlertEntity?
-
-    @Query("UPDATE alerts SET snapshot = :snapshot WHERE id = :id")
-    suspend fun setSnapshot(id: Long, snapshot: ByteArray)
 
     @Query("DELETE FROM alerts")
     suspend fun clear()

@@ -1,6 +1,5 @@
 package edu.saihs.touchsense.fusion
 
-import java.io.DataInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.GZIPInputStream
@@ -8,6 +7,17 @@ import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.hypot
 import kotlin.math.tan
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 
 /**
  * One scenario of the PC version's test data (src/test/resources/fusion, written by
@@ -19,7 +29,6 @@ internal class Golden(val name: String) {
     private val ints = HashMap<String, IntArray>()
     private val floats = HashMap<String, FloatArray>()
     private val doubles = HashMap<String, DoubleArray>()
-    private val shapes = HashMap<String, IntArray>()
 
     init {
         val stream = checkNotNull(javaClass.getResourceAsStream("/fusion/$name.bin.gz")) { "no test data for $name" }
@@ -28,9 +37,7 @@ internal class Golden(val name: String) {
         repeat(data.int) {
             val key = ByteArray(data.short.toInt() and 0xFFFF).also { data.get(it) }.toString(Charsets.UTF_8)
             val type = data.get().toInt()
-            val shape = IntArray(data.get().toInt()) { data.int }
-            val n = shape.fold(1) { a, b -> a * b }
-            shapes[key] = shape
+            val n = IntArray(data.get().toInt()) { data.int }.fold(1) { a, b -> a * b }      // its shape
             when (type) {
                 0 -> bytes[key] = ByteArray(n).also { data.get(it) }
                 1 -> ints[key] = IntArray(n) { data.short.toInt() }
@@ -43,30 +50,34 @@ internal class Golden(val name: String) {
         }
     }
 
-    @Suppress("UNCHECKED_CAST")
-    val meta = MiniJson.parse(bytes.getValue("meta").toString(Charsets.UTF_8)) as Map<String, Any?>
+    val meta = Json.parseToJsonElement(bytes.getValue("meta").toString(Charsets.UTF_8)).jsonObject
 
-    fun has(key: String) = key in shapes
     fun bytes(key: String) = bytes.getValue(key)
     fun ints(key: String) = ints.getValue(key)
     fun floats(key: String) = floats.getValue(key)
     fun doubles(key: String) = doubles.getValue(key)
     fun flags(key: String) = bytes(key).let { b -> BooleanArray(b.size) { b[it].toInt() != 0 } }
 
-    val calibJson: String get() = toJson(meta["calib"])
-    val calib: FusionCalib = FusionCalib.parse(calibJson)
-    val width = (meta["size"] as List<*>)[0].let { (it as Double).toInt() }
-    val height = (meta["size"] as List<*>)[1].let { (it as Double).toInt() }
-    val moving = meta["moving"] as Boolean
-    val hot = (meta["hot"] as Double).toInt()
-    val temps = (meta["temps"] as List<*>).map { (it as Double).toFloat() }
-    val ambientTrue = (meta["ambient_true"] as Double).toFloat()
+    /** Thermal image [i] in °C, NaN where the camera has no reading, as the app gets it from the glove. */
+    fun thermal(i: Int): FloatArray {
+        val c100 = ints("thermal_c100")
+        return FloatArray(768) { c100[i * 768 + it].let { c -> if (c == -32768) Float.NaN else c / 100f } }
+    }
+
+    val calib = FusionCalib.parse(meta.getValue("calib").toString())
+    val width = meta.getValue("size").jsonArray[0].jsonPrimitive.int
+    val height = meta.getValue("size").jsonArray[1].jsonPrimitive.int
+    val moving = meta.getValue("moving").jsonPrimitive.boolean
+    val hot = meta.getValue("hot").jsonPrimitive.int
+    val temps = meta.getValue("temps").jsonArray.map { it.jsonPrimitive.double.toFloat() }
+    val ambientTrue = meta.getValue("ambient_true").jsonPrimitive.double.toFloat()
 
     /** The camera pictures the PC version was judged on. */
-    @Suppress("UNCHECKED_CAST")
-    val frames: List<FrameInfo> = (meta["frames"] as List<Map<String, Any?>>).mapIndexed { i, f ->
-        fun numbers(key: String) = (f[key] as Map<String, Any?>?)?.mapValues { it.value as Double? }
-        FrameInfo(i, (f["rgb"] as Double).toInt(), f["full"] as Boolean, (f["guide_crc"] as Double).toLong(), numbers("pc")!!, numbers("pc_raw"), numbers("pc_no_motion"))
+    val frames: List<FrameInfo> = meta.getValue("frames").jsonArray.mapIndexed { i, frame ->
+        val f = frame.jsonObject
+        fun value(key: String) = f.getValue(key).jsonPrimitive
+        fun numbers(key: String) = (f[key] as? JsonObject)?.mapValues { it.value.jsonPrimitive.doubleOrNull }
+        FrameInfo(i, value("rgb").int, value("full").boolean, value("guide_crc").long, numbers("pc")!!, numbers("pc_raw"), numbers("pc_no_motion"))
     }
 
     class FrameInfo(
@@ -82,22 +93,14 @@ internal class Golden(val name: String) {
     )
 
     /** The shifts between pictures as the PC version measured them inside its pipeline (null for the first picture). */
-    fun shifts(key: String = "shifts"): List<Shift?> = (meta[key] as List<*>).map { s -> (s as List<*>?)?.let { Shift(it[0] as Double, it[1] as Double, it[2] as Double) } }
-
-    private fun toJson(v: Any?): String = when (v) {
-        is Map<*, *> -> v.entries.joinToString(",", "{", "}") { "\"${it.key}\":${toJson(it.value)}" }
-        is List<*> -> v.joinToString(",", "[", "]") { toJson(it) }
-        is String -> "\"$v\""
-        else -> v.toString()
+    fun shifts(): List<Shift?> = meta.getValue("shifts").jsonArray.map { s ->
+        (s as? JsonArray)?.map { it.jsonPrimitive.double }?.let { (dx, dy, response) -> Shift(dx, dy, response) }
     }
 
     /** Feeds the scenario to a [Fusion] in the order the data arrived; [frames] are its results by camera picture. */
-    inner class Replay(options: FusionOptions = FusionOptions(), pcShifts: Boolean = true) {
-        private val recorded = shifts().iterator()
-        val fusion = Fusion(calib, width, height, options, if (pcShifts) ShiftEstimator { recorded.next() } else null)
+    inner class Replay(options: FusionOptions = FusionOptions()) {
+        val fusion = Fusion(calib, width, height, options)
         val frames = HashMap<Int, FusionFrame>()
-        /** Milliseconds each [Fusion.render] took. */
-        val renderMs = ArrayList<Double>()
 
         init {
             val kind = bytes("ev_kind")
@@ -107,19 +110,15 @@ internal class Golden(val name: String) {
             val grayOf = ints("gray_of")
             val lum = bytes("lum_low_all")
             val tof = ints("tof")
-            val thermal = ints("thermal_c100")
             val cells = fusion.lowW * fusion.lowH
             for (e in kind.indices) {
                 val i = index[e]
                 when (kind[e].toInt()) {
                     0 -> if (grayOf[i] < 0) fusion.follow(lum.copyOfRange(i * cells, (i + 1) * cells), time[e]) else {
-                        val picture = gray.copyOfRange(grayOf[i] * width * height, (grayOf[i] + 1) * width * height)
-                        val start = System.nanoTime()
-                        frames[i] = fusion.render(picture, time[e])
-                        renderMs.add((System.nanoTime() - start) / 1e6)
+                        frames[i] = fusion.render(gray.copyOfRange(grayOf[i] * width * height, (grayOf[i] + 1) * width * height), time[e])
                     }
                     1 -> fusion.pushTof(tof.copyOfRange(i * 64, (i + 1) * 64), time[e])
-                    else -> fusion.pushThermal(FloatArray(768) { thermal[i * 768 + it].let { c -> if (c == -32768) Float.NaN else c / 100f } }, time[e])
+                    else -> fusion.pushThermal(thermal(i), time[e])
                 }
             }
         }

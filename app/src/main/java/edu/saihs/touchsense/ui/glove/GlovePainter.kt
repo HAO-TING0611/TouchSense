@@ -3,7 +3,6 @@ package edu.saihs.touchsense.ui.glove
 import android.opengl.EGL14
 import android.opengl.EGLExt
 import android.opengl.GLES30
-import android.util.Log
 import android.view.Surface
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
@@ -79,9 +78,9 @@ class GlWindow(surface: Surface) : AutoCloseable {
  * lighten), so they can meet without spots. Needs a current OpenGL ES 3.0 context.
  */
 class GlovePainter(private val model: GloveModel) {
-    private val faces = Program(FACE_VERTEX, FACE_FRAGMENT)
-    private val edges = Program(EDGE_VERTEX, STROKE_FRAGMENT)
-    private val curves = Program(CURVE_VERTEX, STROKE_FRAGMENT)
+    private val faces = GlProgram(FACE_VERTEX, FACE_FRAGMENT)
+    private val edges = GlProgram(EDGE_VERTEX, STROKE_FRAGMENT)
+    private val curves = GlProgram(CURVE_VERTEX, STROKE_FRAGMENT)
     private val faceData = Data(model.vertices, 6, listOf(Field(3, GLES30.GL_SHORT, 0)), each = false, model.corners)
     private val edgeData = Data(model.edges, GloveModel.EDGE, listOf(Field(3, GLES30.GL_SHORT, 0), Field(3, GLES30.GL_SHORT, 6), Field(1, GLES30.GL_UNSIGNED_SHORT, 12)), each = true)
     private val curveData = Data(
@@ -106,7 +105,7 @@ class GlovePainter(private val model: GloveModel) {
         fill(s, camera, shown, 1f, lifted = null, shade = rest)
         strokes(s, camera, shown, width, height) { if (it.isWorn) 0.3f * worn else rest }
         for ((part, weight) in s.lifted) if (weight > 0) {
-            val own = model.pieces.filter { it.id in part.pieces }
+            val own = model.piecesOf(part)
             GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
             fill(s, camera, own, weight, part, shade = 1f)
             strokes(s, camera, own, width, height) { weight }
@@ -176,14 +175,14 @@ class GlovePainter(private val model: GloveModel) {
             GLES30.glGenBuffers(2, names, 1)
             GLES30.glBindVertexArray(names[0])
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, names[1])
-            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, content.capacity(), content.position(0), GLES30.GL_STATIC_DRAW)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, content.capacity(), content, GLES30.GL_STATIC_DRAW)
             for (i in fields.indices) {
                 GLES30.glEnableVertexAttribArray(i)
                 if (each) GLES30.glVertexAttribDivisor(i, 1)
             }
             if (corners != null) {
                 GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, names[2])
-                GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, corners.capacity(), corners.position(0), GLES30.GL_STATIC_DRAW)
+                GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, corners.capacity(), corners, GLES30.GL_STATIC_DRAW)
             }
         }
 
@@ -195,44 +194,19 @@ class GlovePainter(private val model: GloveModel) {
         }
     }
 
-    private class Program(vertex: String, fragment: String) {
-        private val id = GLES30.glCreateProgram()
-        private val places = HashMap<String, Int>()
-
-        init {
-            for ((type, source) in listOf(GLES30.GL_VERTEX_SHADER to vertex, GLES30.GL_FRAGMENT_SHADER to fragment)) {
-                val shader = GLES30.glCreateShader(type)
-                GLES30.glShaderSource(shader, source)
-                GLES30.glCompileShader(shader)
-                val ok = IntArray(1)
-                GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, ok, 0)
-                if (ok[0] == 0) Log.e(TAG, "shader: " + GLES30.glGetShaderInfoLog(shader))
-                GLES30.glAttachShader(id, shader)
-                GLES30.glDeleteShader(shader)
-            }
-            GLES30.glLinkProgram(id)
-            val ok = IntArray(1)
-            GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, ok, 0)
-            check(ok[0] != 0) { "program: " + GLES30.glGetProgramInfoLog(id) }
-        }
-
-        operator fun get(name: String) = places.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
-
-        fun use(camera: ModelCamera) {
-            GLES30.glUseProgram(id)
-            GLES30.glUniformMatrix4fv(get("view"), 1, false, camera.view, 0)
-            GLES30.glUniformMatrix4fv(get("proj"), 1, false, camera.projection, 0)
-        }
-
-        fun move(p: P3) = GLES30.glUniform3f(get("shift"), p.x, p.y, p.z)
-
-        /** [t] of the way from [a] to [b], as the eye mixes them on a flat drawing. */
-        fun color(name: String, a: Color, b: Color = a, t: Float = 0f) =
-            GLES30.glUniform3f(get(name), a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t)
+    private fun GlProgram.use(camera: ModelCamera) {
+        use()
+        GLES30.glUniformMatrix4fv(this["view"], 1, false, camera.view, 0)
+        GLES30.glUniformMatrix4fv(this["proj"], 1, false, camera.projection, 0)
     }
 
+    private fun GlProgram.move(p: P3) = GLES30.glUniform3f(this["shift"], p.x, p.y, p.z)
+
+    /** [t] of the way from [a] to [b], as the eye mixes them on a flat drawing. */
+    private fun GlProgram.color(name: String, a: Color, b: Color = a, t: Float = 0f) =
+        GLES30.glUniform3f(this[name], a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t)
+
     private companion object {
-        const val TAG = "GlovePainter"
         /** What isn't chosen stays this clear. */
         const val FAINT = 0.13f
         /** The mark on the lid is the only color on the whole glove. */

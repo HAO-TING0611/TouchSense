@@ -49,7 +49,7 @@ class GloveModelTest {
     fun aChosenPartIsInTheMiddle() {
         for (part in CHOICES) {
             val camera = ModelCamera(model.lookAt(part), width, height)
-            val boxes = model.pieces.filter { it.id in part.pieces }.map { camera.box(it, 1f) }
+            val boxes = model.piecesOf(part).map { camera.box(it, 1f) }
             val x = (boxes.minOf { it.left } + boxes.maxOf { it.right }) / 2
             val y = (boxes.minOf { it.top } + boxes.maxOf { it.bottom }) / 2
             assertEquals("$part", width / 2, x, 60f)
@@ -65,6 +65,6 @@ class GloveModelTest {
         assertNull(model.partAt(Offset(5f, 5f), camera, 0f, 20f))
         // Taken apart nothing hides anything any more.
         val open = ModelCamera(WHOLE_GLOVE, width, height)
-        for (part in CHOICES) assertTrue("$part", model.pieces.filter { it.id in part.pieces }.any { model.partAt(open.place(it.middle + it.move), open, 1f, 0f) == part })
+        for (part in CHOICES) assertTrue("$part", model.piecesOf(part).any { model.partAt(open.place(it.middle + it.move), open, 1f, 0f) == part })
     }
 }

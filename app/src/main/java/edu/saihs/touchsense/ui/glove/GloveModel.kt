@@ -63,6 +63,11 @@ class GloveModel(file: ByteArray) {
         curves = block(nCurves * CURVE)
     }
 
+    private val byPart = Part.entries.associateWith { part -> pieces.filter { it.id in part.pieces } }
+
+    /** The pieces that a part is made of. */
+    fun piecesOf(part: Part) = byPart.getValue(part)
+
     companion object {
         const val EDGE = 16
         const val CURVE = 30
@@ -124,9 +129,7 @@ class ModelCamera(look: Look, private val width: Float, private val height: Floa
 
     /** The smallest upright rectangle around a piece that has gone [open] (0-1) of its way. */
     fun box(piece: GloveModel.Piece, open: Float): Rect {
-        val at = List(8) { i ->
-            place(P3(if (i and 1 == 0) piece.low.x else piece.high.x, if (i and 2 == 0) piece.low.y else piece.high.y, if (i and 4 == 0) piece.low.z else piece.high.z) + piece.move * open)
-        }
+        val at = corners(piece.low + piece.move * open, piece.high + piece.move * open)
         return Rect(at.minOf { it.x }, at.minOf { it.y }, at.maxOf { it.x }, at.maxOf { it.y })
     }
 
@@ -134,8 +137,11 @@ class ModelCamera(look: Look, private val width: Float, private val height: Floa
     fun spots(piece: GloveModel.Piece, open: Float): List<Offset> {
         val middle = piece.middle + piece.move * open
         val half = (piece.high + piece.low * -1f) * (0.5f * INSIDE)
-        return List(8) { i -> place(middle + P3(if (i and 1 == 0) -half.x else half.x, if (i and 2 == 0) -half.y else half.y, if (i and 4 == 0) -half.z else half.z)) }
+        return corners(middle + half * -1f, middle + half)
     }
+
+    /** Where the corners of the box from [low] to [high] are on the view. */
+    private fun corners(low: P3, high: P3) = List(8) { i -> place(P3(if (i and 1 == 0) low.x else high.x, if (i and 2 == 0) low.y else high.y, if (i and 4 == 0) low.z else high.z)) }
 
     private companion object {
         const val INSIDE = 0.7f
@@ -165,7 +171,7 @@ val WHOLE_GLOVE = Look(-37f, 34f, 232f, P3(-2f, 26f, 38f))
 
 /** The best view of [part] when the glove is taken apart. */
 fun GloveModel.lookAt(part: Part): Look {
-    val own = pieces.filter { it.id in part.pieces }
+    val own = piecesOf(part)
     val low = own.map { it.low + it.move }
     val high = own.map { it.high + it.move }
     val middle = P3((low.minOf { it.x } + high.maxOf { it.x }) / 2, (low.minOf { it.y } + high.maxOf { it.y }) / 2, (low.minOf { it.z } + high.maxOf { it.z }) / 2)
@@ -182,7 +188,7 @@ fun GloveModel.lookAt(part: Part): Look {
 
 /** Which part a finger at [at] means: the frontmost one under it, or the closest within [slack] pixels. */
 fun GloveModel.partAt(at: Offset, camera: ModelCamera, open: Float, slack: Float): Part? =
-    CHOICES.flatMap { part -> pieces.filter { it.id in part.pieces }.map { part to it } }
+    CHOICES.flatMap { part -> piecesOf(part).map { part to it } }
         .mapNotNull { (part, piece) ->
             val box = camera.box(piece, open)
             val away = Offset(max(0f, max(box.left - at.x, at.x - box.right)), max(0f, max(box.top - at.y, at.y - box.bottom))).getDistance()

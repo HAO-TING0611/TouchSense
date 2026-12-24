@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import edu.saihs.touchsense.R
+import edu.saihs.touchsense.model.Box as Place
 import edu.saihs.touchsense.model.DeviceStatus
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.scene.HeatMark
@@ -53,7 +54,7 @@ import edu.saihs.touchsense.ui.components.severityIcon
 import edu.saihs.touchsense.ui.theme.LightExtendedColors
 import edu.saihs.touchsense.ui.theme.Round
 import edu.saihs.touchsense.ui.theme.ToneColors
-import edu.saihs.touchsense.vision.Box as Place
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -71,6 +72,8 @@ fun GlovePicture(p: MarkedPicture, lens: Lens, status: DeviceStatus?, labels: In
     val language = LocalConfiguration.current.locales[0]
     val description = if (marks.isEmpty()) stringResource(R.string.cd_glove_picture)
         else stringResource(R.string.cd_glove_picture_marks, ListFormatter.getInstance(language).format(marks.map { it.text }))
+    // Not the status itself: it changes several times a second, and each time what is cached below would be built again.
+    val nearMm = (status?.nearCm ?: 0) * 10
     Box(modifier.clipToBounds().semantics { contentDescription = description }) {
         Spacer(Modifier.fillMaxSize().drawWithCache {
             val w = size.width
@@ -94,7 +97,7 @@ fun GlovePicture(p: MarkedPicture, lens: Lens, status: DeviceStatus?, labels: In
                 for (mark in p.scene.heat) if (mark.outline.isEmpty() && mark !== p.scene.target?.heat) frame(rect(mark.box, lens, size), LightExtendedColors.severity(mark.severity).accent, closed = true)
                 for (mark in p.scene.sharp) frame(rect(mark.box, lens, size), LightExtendedColors.sharp.accent, closed = true)
                 p.scene.target?.let { t ->
-                    val near = t.distanceMm != null && status != null && t.distanceMm <= status.nearCm * 10
+                    val near = t.distanceMm != null && t.distanceMm <= nearMm
                     frame(rect(t.box, lens, size), if (t.hazard != null) LightExtendedColors.sharp.accent else Color.White, closed = near || t.hazard != null)
                 }
             }
@@ -119,11 +122,14 @@ fun GlovePicture(p: MarkedPicture, lens: Lens, status: DeviceStatus?, labels: In
 private val UNDER = Color.Black.copy(alpha = 0.45f)
 
 /** Where [b] is drawn, kept off the picture's edges so that its frame stays visible. */
-private fun rect(b: Place, lens: Lens, size: Size, inset: Float = 0f): Rect {
+internal fun rect(b: Place, lens: Lens, size: Size, inset: Float = 0f): Rect {
     val m = max(inset, min(size.width, size.height) * 0.035f)
-    val left = (lens.place(b.left) * size.width).coerceIn(m, size.width - 4 * m)
-    val top = (lens.place(b.top) * size.height).coerceIn(m, size.height - 4 * m)
-    return Rect(left, top, (lens.place(b.right) * size.width).coerceIn(left + 3 * m, size.width - m), (lens.place(b.bottom) * size.height).coerceIn(top + 3 * m, size.height - m))
+    // Not coerceIn: at the last edge rounding can put its lower limit above the upper one, and then it throws.
+    fun start(v: Float, side: Float) = (lens.place(v) * side).coerceAtMost(side - 4 * m).coerceAtLeast(m)
+    fun end(v: Float, side: Float, start: Float) = (lens.place(v) * side).coerceAtMost(side - m).coerceAtLeast(start + 3 * m)
+    val left = start(b.left, size.width)
+    val top = start(b.top, size.height)
+    return Rect(left, top, end(b.right, size.width, left), end(b.bottom, size.height, top))
 }
 
 private fun DrawScope.frame(r: Rect, color: Color, closed: Boolean) {
@@ -178,14 +184,14 @@ private fun marksOf(scene: Scene, status: DeviceStatus?): List<Mark> {
 private fun degrees(h: HeatMark, scene: Scene, status: DeviceStatus?): Int {
     val shown = status?.let { if (h.severity == Severity.COLD) it.coldestC else it.hottestC }
     val first = h === scene.heat.firstOrNull { (it.severity == Severity.COLD) == (h.severity == Severity.COLD) }
-    return (if (shown != null && first && scene.outside == null && kotlin.math.abs(shown - h.peakC) < 5) shown else h.peakC).roundToInt()
+    return (if (shown != null && first && scene.outside == null && abs(shown - h.peakC) < 5) shown else h.peakC).roundToInt()
 }
 
-private fun arrow(o: Outside): ImageVector = when {
-    o.x <= 0f -> Signs.left
-    o.x >= 1f -> Signs.right
-    o.y <= 0f -> Signs.up
-    else -> Signs.down
+/** By the longer way from the middle: the place itself can lie a hair inside the edge. */
+internal fun arrow(o: Outside): ImageVector {
+    val dx = o.x - 0.5f
+    val dy = o.y - 0.5f
+    return if (abs(dx) >= abs(dy)) { if (dx < 0) Signs.left else Signs.right } else { if (dy < 0) Signs.up else Signs.down }
 }
 
 @Composable

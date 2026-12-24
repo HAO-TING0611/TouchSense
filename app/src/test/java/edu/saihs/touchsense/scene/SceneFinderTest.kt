@@ -4,10 +4,11 @@ import edu.saihs.touchsense.fusion.Fusion
 import edu.saihs.touchsense.fusion.FusionFrame
 import edu.saihs.touchsense.fusion.Geometry
 import edu.saihs.touchsense.fusion.Golden
+import edu.saihs.touchsense.model.Box
 import edu.saihs.touchsense.model.Hazard
+import edu.saihs.touchsense.model.HeatLevels
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.Thing
-import edu.saihs.touchsense.vision.Box
 import edu.saihs.touchsense.vision.Recognized
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,7 +33,7 @@ class SceneFinderTest {
     private class Shot(name: String) {
         val g = Golden(name)
         private val info = g.frames.last()
-        private val replay = g.Replay(pcShifts = false)
+        private val replay = g.Replay()
         val frame: FusionFrame = replay.frames.getValue(info.rgb)
         /** The camera picture it was made from. */
         val gray = (g.width * g.height).let { n -> g.ints("gray_of")[info.rgb].let { g.bytes("gray").copyOfRange(it * n, (it + 1) * n) } }
@@ -43,8 +44,7 @@ class SceneFinderTest {
             val kind = g.bytes("ev_kind")
             val index = g.ints("ev_index")
             val end = kind.indices.first { kind[it].toInt() == 0 && index[it] == info.rgb }
-            val last = index[(0 until end).last { kind[it].toInt() == 2 }]
-            thermal = FloatArray(768) { g.ints("thermal_c100")[last * 768 + it] / 100f }
+            thermal = g.thermal(index[(0 until end).last { kind[it].toInt() == 2 }])
         }
 
         /** The box around the visible pixels of object [id]. */
@@ -56,8 +56,8 @@ class SceneFinderTest {
             return Box(x.min() / g.width.toFloat(), y.min() / g.height.toFloat(), (x.max() + 1f) / g.width, (y.max() + 1f) / g.height)
         }
 
-        /** The next picture after the distance sensor broke. */
-        fun withoutDistance(): FusionFrame { replay.fusion.forgetTof(); return replay.fusion.render(gray, g.doubles("ev_t").last() + 0.1) }
+        /** The next picture after one of the sensors broke. */
+        fun after(broken: Fusion.() -> Unit): FusionFrame { replay.fusion.broken(); return replay.fusion.render(gray, g.doubles("ev_t").last() + 0.1) }
 
         fun marked(s: SceneSettings, vararg seen: Recognized, thermal: FloatArray = this.thermal) = SceneFinder(g.calib).find(frame, seen.toList(), thermal, s, 1.0)
     }
@@ -88,12 +88,22 @@ class SceneFinderTest {
         val finder = SceneFinder(shot.g.calib)
         val cup = listOf(thing(Thing.CUP, 0.8f, shot.hot))
         assertNotNull(finder.find(shot.frame, cup, shot.thermal, everything, 1.0).scene.target!!.distanceMm)
-        val scene = finder.find(shot.withoutDistance(), cup, shot.thermal, everything, 1.1).scene
+        val scene = finder.find(shot.after(Fusion::forgetTof), cup, shot.thermal, everything, 1.1).scene
         println("without distance: ${scene.target}, heat ${scene.heat.map { "${it.severity} ${it.peakC} in ${it.box}" }}, truth ${shot.hot}")
         assertEquals(Thing.CUP, scene.target!!.thing)
         assertNull(scene.target.distanceMm)
         // The thermal image lies a little beside the object then, but still on it.
         assertEquals(Severity.CAUTION, scene.target.heat?.severity)
+    }
+
+    @Test
+    fun showsNoTemperatureOnceTheThermalCameraBroke() {
+        // The last thermal image is still fresh, but it says nothing about what is hot now.
+        val shot = Shot("cup_300")
+        val frame = shot.after(Fusion::forgetThermal)
+        assertFalse(frame.hasThermal)
+        assertNull(frame.ageThermalS)
+        assertTrue(SceneFinder(shot.g.calib).find(frame, null, null, everything, 1.0).scene.heat.isEmpty())
     }
 
     @Test
@@ -276,6 +286,15 @@ class SceneFinderTest {
         // Without a temperature on the picture itself there is no color to draw, but the place is still marked.
         val felt = shot.marked(everything, thermal = thermal(15..16, 11..12, 80f)).scene.heat
         assertTrue(felt.toString(), felt.any { it.severity == Severity.WARNING && it.peakC == 80f })
+    }
+
+    @Test
+    fun pointsToTheColdestPlaceBesideThePicture() {
+        val rows = 10..12
+        val cold = FloatArray(768) { if (it / 32 !in rows) 25f else when (it % 32) { in 0..2 -> -10f; in 29..31 -> 4f; else -> 25f } }
+        val outside = Shot("cup_600").marked(everything, thermal = cold).scene.outside!!
+        assertEquals(-10f, outside.peakC, 0f)
+        assertEquals(0f, outside.x, 1e-4f)
     }
 
     @Test

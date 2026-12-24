@@ -4,6 +4,7 @@ import android.app.LocaleManager
 import android.os.LocaleList as AndroidLocaleList
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -21,7 +22,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,18 +33,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -91,6 +93,8 @@ import edu.saihs.touchsense.ui.components.SectionHead
 import edu.saihs.touchsense.ui.components.SignalSign
 import edu.saihs.touchsense.ui.components.SignalTrace
 import edu.saihs.touchsense.ui.components.Signs
+import edu.saihs.touchsense.ui.components.SwitchRow
+import edu.saihs.touchsense.ui.components.TitleAndText
 import edu.saihs.touchsense.ui.components.severityIcon
 import edu.saihs.touchsense.ui.components.signalName
 import edu.saihs.touchsense.ui.components.stateName
@@ -98,10 +102,15 @@ import edu.saihs.touchsense.ui.glove.codeOf
 import edu.saihs.touchsense.ui.theme.AppTheme
 import edu.saihs.touchsense.ui.theme.Round
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Which settings sheet is open. Each one holds a single topic. */
 enum class SettingsSheet { VIBRATION, GRASP, WIFI, LANGUAGE, DEVELOPER }
+
+/** The app's short messages. A sheet has a window of its own, which covers the ones on the page, so it shows them, too. */
+val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
 
 /** The frame of every settings sheet: fully open, with its name and one sentence. Cards look on it as they do on a page. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -115,12 +124,15 @@ private fun SheetFrame(title: String, text: String?, onDismiss: () -> Unit, cont
     // A long sheet scrolls on behind the gesture bar.
     contentWindowInsets = { BottomSheetDefaults.modalWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top) },
 ) {
-    Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 20.dp), Arrangement.spacedBy(SPACE)) {
-        Column(Modifier.padding(horizontal = 22.dp)) {
-            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-            if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box {
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 20.dp), Arrangement.spacedBy(SPACE)) {
+            Column(Modifier.padding(horizontal = 22.dp)) {
+                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            content()
         }
-        content()
+        SnackbarHost(LocalSnackbar.current, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
     }
 }
 
@@ -144,32 +156,23 @@ private fun Way(icon: ImageVector, title: Int, text: Int, onClick: () -> Unit) =
 // ---------------------------------------------------------------- Vibration
 
 /**
- * The motors as they sit on the hand, how strong they may get, and what every rhythm means. [motors]: the ones switched
- * on (Motor masks), also without a link.
+ * The motors as they sit on the hand, how strong they may get, and what every rhythm means. [status]: without a link
+ * the last one.
  */
 @Composable
 fun VibrationSheet(
-    connection: ConnectionState,
     status: DeviceStatus?,
-    motors: Int,
+    connected: Boolean,
     onSetMotor: (Motor, Boolean) -> Unit,
-    onWristSides: () -> Unit,
-    onSetStrength: (Int) -> Unit,
+    onSetStrength: (Int) -> Job,
     onSetBuzzer: (Boolean) -> Unit,
     onSelfTest: () -> Unit,
     onTestOne: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val connected = connection == ConnectionState.Connected && status != null
-    // A glove with six motors whose left and right one at the wrist are off looks like one with four. Whoever switches them
-    // off here still sees six until the sheet is closed: the switches must not move under the finger.
-    var seenSix by rememberSaveable { mutableStateOf(false) }
-    val looksFour = Motor.isFour(motors)
-    LaunchedEffect(connected, looksFour) { if (connected && !looksFour) seenSix = true }
-    val four = looksFour && !seenSix
     SheetFrame(stringResource(R.string.set_vibration), stringResource(if (connected) R.string.vibration_desc else R.string.connect_to_change), onDismiss) {
         MainCard {
-            MotorSwitches(status?.motors ?: 0, four, connected, onSetMotor, Modifier.align(Alignment.CenterHorizontally).padding(top = 14.dp))
+            MotorSwitches(status?.motors ?: Motor.ALL, connected, onSetMotor, Modifier.align(Alignment.CenterHorizontally).padding(top = 14.dp))
             SettingSlider(
                 stringResource(R.string.strength), status?.motorStrength ?: GloveProtocol.STRENGTH_MAX,
                 GloveProtocol.STRENGTH_MIN..GloveProtocol.STRENGTH_MAX, connected,
@@ -178,21 +181,7 @@ fun VibrationSheet(
             )
         }
         InfoCard {
-            InfoRow(Modifier.toggleable(status?.buzzer ?: true, enabled = connected, role = Role.Switch, onValueChange = onSetBuzzer)) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.buzzer), style = MaterialTheme.typography.titleSmall)
-                    Text(stringResource(R.string.buzzer_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(checked = status?.buzzer ?: true, onCheckedChange = null, enabled = connected)
-            }
-            // The way back for a glove with six.
-            if (four && connected) InfoRow(onClick = onWristSides) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.six_motors), style = MaterialTheme.typography.titleSmall)
-                    Text(stringResource(R.string.six_motors_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(stringResource(R.string.six_motors_on), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            }
+            SwitchRow(stringResource(R.string.buzzer), stringResource(R.string.buzzer_desc), status?.buzzer ?: true, onSetBuzzer, connected)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = MARGIN), Arrangement.spacedBy(8.dp)) {
             QuietButton(stringResource(R.string.test_motors), onSelfTest, Modifier.weight(1f), connected)
@@ -210,18 +199,17 @@ private val RHYTHMS = listOf(Severity.SHARP, Severity.WARNING, Severity.CAUTION,
 @Composable
 private fun RhythmRow(s: Severity) = InfoRow(Modifier.semantics(mergeDescendants = true) {}) {
     Icon(severityIcon(s), null, Modifier.size(24.dp), tint = AppTheme.extended.severity(s).text)
-    Column(Modifier.weight(1f)) {
-        Text(if (s == Severity.WARNING) stringResource(R.string.hot_and_worse) else stringResource(s.labelRes), style = MaterialTheme.typography.titleSmall)
-        Text(stringResource(codeOf(s)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    TitleAndText(stringResource(if (s == Severity.WARNING) R.string.hot_and_worse else s.labelRes), stringResource(codeOf(s)))
     Rhythm(remember(s) { buzzOf(s) }, height = 12.dp, perSecond = 44.dp)
 }
 
-/** Label and value above a slider; [onChange] is called once, when the finger lets go. */
+/** Label and value above a slider; [onChange] is called once, when the finger lets go, and ends when the glove has taken or refused the value. */
 @Composable
-private fun SettingSlider(label: String, value: Int, range: IntRange, enabled: Boolean, text: @Composable (Int) -> String, onChange: (Int) -> Unit, modifier: Modifier = Modifier, above: @Composable (Int) -> Unit = {}) {
-    // Follows the glove, except while the slider is being moved.
-    var position by remember(value) { mutableFloatStateOf(value.toFloat()) }
+private fun SettingSlider(label: String, value: Int, range: IntRange, enabled: Boolean, text: @Composable (Int) -> String, onChange: (Int) -> Job, modifier: Modifier = Modifier, above: @Composable (Int) -> Unit = {}) {
+    // Follows the glove, except from the moment it is moved until the glove has answered.
+    var moved by remember { mutableStateOf<Float?>(null) }
+    val position = moved ?: value.toFloat()
+    val scope = rememberCoroutineScope()
     Column(modifier) {
         above(position.roundToInt())
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -231,8 +219,12 @@ private fun SettingSlider(label: String, value: Int, range: IntRange, enabled: B
         @Suppress("DEPRECATION") // simple value/onValueChange form is all this needs
         Slider(
             value = position.coerceIn(range.first.toFloat(), range.last.toFloat()),
-            onValueChange = { position = it },
-            onValueChangeFinished = { onChange(position.roundToInt()) },
+            onValueChange = { moved = it },
+            onValueChangeFinished = {
+                val sent = moved
+                // Unless it has been moved again in the meantime.
+                if (sent != null) scope.launch { onChange(sent.roundToInt()).join(); if (moved == sent) moved = null }
+            },
             valueRange = range.first.toFloat()..range.last.toFloat(),
             enabled = enabled,
             modifier = Modifier.semantics { contentDescription = label },
@@ -242,10 +234,10 @@ private fun SettingSlider(label: String, value: Int, range: IntRange, enabled: B
 
 // ---------------------------------------------------------------- Grasp assistance
 
+/** [status]: without a link the last one. */
 @Composable
-fun GraspSheet(connection: ConnectionState, status: DeviceStatus?, onSetNear: (Int) -> Unit, onDismiss: () -> Unit) {
-    val connected = connection == ConnectionState.Connected && status != null
-    SheetFrame(stringResource(R.string.set_grasp), stringResource(if (!connected) R.string.connect_to_change else if (Motor.isFour(status.motors)) R.string.grasp_desc_four else R.string.grasp_desc), onDismiss) {
+fun GraspSheet(status: DeviceStatus?, connected: Boolean, onSetNear: (Int) -> Job, onDismiss: () -> Unit) {
+    SheetFrame(stringResource(R.string.set_grasp), stringResource(if (connected) R.string.grasp_desc else R.string.connect_to_change), onDismiss) {
         MainCard {
             SettingSlider(
                 stringResource(R.string.near_distance), status?.nearCm ?: 15,
@@ -293,9 +285,6 @@ private const val DEFAULT_HOST = "touchsense.local"
 /** Names and addresses need the Latin keyboard, also when the phone is set to Chinese. */
 private val LATIN = LocaleList("en")
 
-/** A plain name or IPv4 address; anything else would not make a valid URL. */
-private val HOST = Regex("[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
-
 /** How well the glove is heard, and how it is reached: through its own hotspot, or at an address on the phone's hotspot. */
 @Composable
 fun WifiSheet(
@@ -309,8 +298,8 @@ fun WifiSheet(
         var host by rememberSaveable { mutableStateOf((device as? SavedDevice.Address)?.host ?: DEFAULT_HOST) }
         var showPass by rememberSaveable { mutableStateOf(false) }
         FieldsAndButton {
-            val valid = ssid.isNotEmpty() && (pass.isEmpty() || pass.length >= 8)
-            fun connect() { onSelect(SavedDevice.Hotspot(ssid, pass)); onDismiss() }
+            val glove = SavedDevice.Hotspot(ssid, pass)
+            fun connect() { onSelect(glove); onDismiss() }
             Text(stringResource(R.string.via_glove_hotspot), Modifier.padding(top = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
                 ssid, { ssid = it.trim().take(32) }, Modifier.fillMaxWidth(),
@@ -324,25 +313,25 @@ fun WifiSheet(
                 supportingText = { Text(stringResource(R.string.password_hint)) },
                 visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (valid) connect() }),
+                keyboardActions = KeyboardActions(onDone = { if (glove.valid) connect() }),
                 trailingIcon = {
                     PlainIconButton(if (showPass) Signs.eyeClosed else Signs.eyeOpen, stringResource(if (showPass) R.string.hide_password else R.string.show_password), { showPass = !showPass })
                 },
             )
-            MainButton(stringResource(R.string.connect_to_hotspot), ::connect, Modifier.fillMaxWidth(), enabled = valid)
+            MainButton(stringResource(R.string.connect_to_hotspot), ::connect, Modifier.fillMaxWidth(), enabled = glove.valid)
         }
         FieldsAndButton {
-            val valid = HOST.matches(host)
-            fun connect() { onSelect(SavedDevice.Address(host)); onDismiss() }
+            val glove = SavedDevice.Address(host)
+            fun connect() { onSelect(glove); onDismiss() }
             Text(stringResource(R.string.via_phone_hotspot), Modifier.padding(top = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
                 host, { host = it.trim() }, Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.glove_address)) }, singleLine = true, shape = Round.info,
                 supportingText = { Text(stringResource(R.string.glove_address_hint)) },
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, hintLocales = LATIN, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (valid) connect() }),
+                keyboardActions = KeyboardActions(onDone = { if (glove.valid) connect() }),
             )
-            QuietButton(stringResource(R.string.connect_to_address), ::connect, Modifier.fillMaxWidth(), enabled = valid)
+            QuietButton(stringResource(R.string.connect_to_address), ::connect, Modifier.fillMaxWidth(), enabled = glove.valid)
         }
     }
 }

@@ -2,11 +2,14 @@ package edu.saihs.touchsense.ui.glove
 
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import android.opengl.GLUtils
 import android.util.Log
 import edu.saihs.touchsense.fusion.FusionCalib
 import edu.saihs.touchsense.fusion.FusionMode
 import edu.saihs.touchsense.fusion.FusionShade
 import edu.saihs.touchsense.fusion.Palettes
+import edu.saihs.touchsense.fusion.ThermalMap
+import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
@@ -22,18 +25,18 @@ import javax.microedition.khronos.opengles.GL10
 class FusionRenderer(private val calib: FusionCalib, private val zoom: Float) : GLSurfaceView.Renderer {
     @Volatile var picture: FusionPicture? = null
     @Volatile var mode = FusionMode.OVERLAY
+    /** Whether the picture is from a while ago: it is then drawn in grey. Nothing around the view can do that, for its surface is not part of the window. */
+    @Volatile var old = false
 
-    private var program = 0
-    private val textures = IntArray(4)          // camera, depth, thermal, palettes
+    private var program: GlProgram? = null
+    private val textures = IntArray(SAMPLERS.size)
     private var shown: FusionPicture? = null
-    private var cameraSize = 0 to 0
-    private var lowSize = 0 to 0
+    private var size = 0 to 0
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        program = link(VERTEX, FRAGMENT)
+        program = runCatching { GlProgram(VERTEX, FRAGMENT) }.onFailure { Log.e("FusionRenderer", "can't draw", it) }.getOrNull()
         shown = null
-        cameraSize = 0 to 0
-        lowSize = 0 to 0
+        size = 0 to 0
         val vertexArray = IntArray(1)
         GLES30.glGenVertexArrays(1, vertexArray, 0)   // the triangle comes from gl_VertexID, but a core profile wants one bound
         GLES30.glBindVertexArray(vertexArray[0])
@@ -47,7 +50,7 @@ class FusionRenderer(private val calib: FusionCalib, private val zoom: Float) : 
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         }
-        // Row 0: temperature, row 1: distance.
+        // The palettes, which never change, go into the last texture. Row 0: temperature, row 1: distance.
         val palettes = ByteBuffer.allocate(256 * 2 * 4)
         for (table in listOf(Palettes.iron, Palettes.turbo)) for (c in table) palettes.put((c shr 16).toByte()).put((c shr 8).toByte()).put(c.toByte()).put(-1)
         palettes.position(0)
@@ -60,78 +63,62 @@ class FusionRenderer(private val calib: FusionCalib, private val zoom: Float) : 
     override fun onDrawFrame(gl: GL10?) {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         val p = picture ?: return
-        if (program == 0) return
+        val to = program ?: return
         val f = p.frame
-        GLES30.glUseProgram(program)
+        to.use()
         if (p !== shown) {
             shown = p
-            upload(0, GLES30.GL_RGBA, f.width, f.height, GLES30.GL_UNSIGNED_BYTE, ByteBuffer.wrap(p.rgba), cameraSize == f.width to f.height)
-            cameraSize = f.width to f.height
-            val same = lowSize == f.lowW to f.lowH
-            upload(1, GLES30.GL_RGBA32F, f.lowW, f.lowH, GLES30.GL_FLOAT, FloatBuffer.wrap(f.depthLow), same)
-            upload(2, GLES30.GL_RGBA32F, f.lowW, f.lowH, GLES30.GL_FLOAT, FloatBuffer.wrap(f.thermalLow), same)
-            lowSize = f.lowW to f.lowH
+            val same = size == f.width to f.height
+            size = f.width to f.height
+            bind(0)
+            if (same) GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, p.bitmap) else GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, p.bitmap, 0)
+            upload(1, GLES30.GL_R8, GLES30.GL_RED, f.width, f.height, GLES30.GL_UNSIGNED_BYTE, ByteBuffer.wrap(f.guide), same)
+            upload(2, GLES30.GL_RGBA32F, GLES30.GL_RGBA, f.lowW, f.lowH, GLES30.GL_FLOAT, FloatBuffer.wrap(f.depthLow), same)
+            upload(3, GLES30.GL_RGBA32F, GLES30.GL_RGBA, f.lowW, f.lowH, GLES30.GL_FLOAT, FloatBuffer.wrap(f.thermalLow), same)
         }
-        for ((i, name) in listOf("uCamera", "uDepthLow", "uThermalLow", "uPalette").withIndex()) {
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + i)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[i])
-            GLES30.glUniform1i(uniform(name), i)
+        for ((i, name) in SAMPLERS.withIndex()) {
+            bind(i)
+            GLES30.glUniform1i(to[name], i)
         }
         val o = f.options
         val (fx, fy, cx, cy) = calib.camera.intrinsics(f.width, f.height)
         val d = calib.camera.dist
-        GLES30.glUniform2f(uniform("uSize"), f.width.toFloat(), f.height.toFloat())
-        GLES30.glUniform1f(uniform("uZoom"), zoom)
-        GLES30.glUniform2i(uniform("uLowSize"), f.lowW, f.lowH)
-        GLES30.glUniform1f(uniform("uSigmaLum"), o.sigmaLum.toFloat())
-        GLES30.glUniform1f(uniform("uSigmaDepth"), f.sigmaDepthCodes.toFloat())
-        GLES30.glUniform1i(uniform("uThermal"), if (f.hasThermal) 1 else 0)
-        GLES30.glUniform1f(uniform("uAmbient"), if (f.hasThermal) f.ambientC else 0f)
-        GLES30.glUniform1f(uniform("uPaletteLo"), f.paletteLoC.toFloat())
-        GLES30.glUniform1f(uniform("uPaletteHi"), f.paletteHiC.toFloat())
-        GLES30.glUniform1f(uniform("uAlphaLo"), o.alphaLoC.toFloat())
-        GLES30.glUniform1f(uniform("uAlphaHi"), o.alphaHiC.toFloat())
-        GLES30.glUniform1f(uniform("uAlpha"), (o.alphaMax * f.fade).toFloat())
-        GLES30.glUniform1i(uniform("uMode"), mode.ordinal)
-        GLES30.glUniform1i(uniform("uDistorted"), if (calib.camera.distorted) 1 else 0)
-        GLES30.glUniform4f(uniform("uCamera4"), fx.toFloat(), fy.toFloat(), cx.toFloat(), cy.toFloat())
-        GLES30.glUniform4f(uniform("uRadial"), d[0].toFloat(), d[1].toFloat(), d[4].toFloat(), 0f)
-        GLES30.glUniform2f(uniform("uTangential"), d[2].toFloat(), d[3].toFloat())
+        GLES30.glUniform2f(to["uSize"], f.width.toFloat(), f.height.toFloat())
+        GLES30.glUniform1f(to["uZoom"], zoom)
+        GLES30.glUniform2i(to["uLowSize"], f.lowW, f.lowH)
+        GLES30.glUniform1f(to["uSigmaLum"], o.sigmaLum.toFloat())
+        GLES30.glUniform1f(to["uSigmaDepth"], o.sigmaDepthCodes.toFloat())
+        GLES30.glUniform1i(to["uThermal"], if (f.hasThermal) 1 else 0)
+        GLES30.glUniform1f(to["uAmbient"], if (f.hasThermal) f.ambientC else 0f)
+        GLES30.glUniform1f(to["uPaletteLo"], f.paletteLoC.toFloat())
+        GLES30.glUniform1f(to["uPaletteHi"], f.paletteHiC.toFloat())
+        GLES30.glUniform1f(to["uAlphaLo"], o.alphaLoC.toFloat())
+        GLES30.glUniform1f(to["uAlphaHi"], o.alphaHiC.toFloat())
+        GLES30.glUniform1f(to["uAlpha"], (o.alphaMax * f.fade).toFloat())
+        GLES30.glUniform1i(to["uMode"], mode.ordinal)
+        GLES30.glUniform1i(to["uOld"], if (old) 1 else 0)
+        GLES30.glUniform1i(to["uDistorted"], if (calib.camera.distorted) 1 else 0)
+        GLES30.glUniform4f(to["uCamera4"], fx.toFloat(), fy.toFloat(), cx.toFloat(), cy.toFloat())
+        GLES30.glUniform4f(to["uRadial"], d[0].toFloat(), d[1].toFloat(), d[4].toFloat(), 0f)
+        GLES30.glUniform2f(to["uTangential"], d[2].toFloat(), d[3].toFloat())
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
     }
 
-    private fun uniform(name: String) = GLES30.glGetUniformLocation(program, name)
-
-    private fun upload(unit: Int, format: Int, w: Int, h: Int, type: Int, data: java.nio.Buffer, sameSize: Boolean) {
+    private fun bind(unit: Int) {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[unit])
-        if (sameSize) GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, w, h, GLES30.GL_RGBA, type, data)
-        else GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, format, w, h, 0, GLES30.GL_RGBA, type, data)
     }
 
-    private fun link(vertex: String, fragment: String): Int {
-        fun shader(type: Int, source: String): Int {
-            val s = GLES30.glCreateShader(type)
-            GLES30.glShaderSource(s, source)
-            GLES30.glCompileShader(s)
-            val ok = IntArray(1)
-            GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
-            if (ok[0] == 0) Log.e(TAG, "shader: " + GLES30.glGetShaderInfoLog(s))
-            return s
-        }
-        val p = GLES30.glCreateProgram()
-        GLES30.glAttachShader(p, shader(GLES30.GL_VERTEX_SHADER, vertex))
-        GLES30.glAttachShader(p, shader(GLES30.GL_FRAGMENT_SHADER, fragment))
-        GLES30.glLinkProgram(p)
-        val ok = IntArray(1)
-        GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0)
-        if (ok[0] != 0) return p
-        Log.e(TAG, "program: " + GLES30.glGetProgramInfoLog(p))
-        return 0
+    /** [data] holds [format], which the graphics chip keeps as [kept]. */
+    private fun upload(unit: Int, kept: Int, format: Int, w: Int, h: Int, type: Int, data: Buffer, sameSize: Boolean) {
+        bind(unit)
+        if (sameSize) GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, w, h, format, type, data)
+        else GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, kept, w, h, 0, format, type, data)
     }
 
     private companion object {
-        const val TAG = "FusionRenderer"
+        /** The textures, by the unit each is bound to. */
+        val SAMPLERS = listOf("uCamera", "uGuide", "uDepthLow", "uThermalLow", "uPalette")
 
         /** One triangle that covers the view. vPos runs from (0, 0) at the top left to (1, 1). */
         const val VERTEX = """#version 300 es
@@ -148,7 +135,8 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 
-uniform sampler2D uCamera;       // rgb: the camera picture; a: blurred brightness of the straightened picture
+uniform sampler2D uCamera;       // the camera picture, with its lens distortion
+uniform sampler2D uGuide;        // blurred brightness of the straightened picture
 uniform sampler2D uDepthLow;     // per cell: 1/Z x confidence, confidence, brightness (0-255), depth code (0-255)
 uniform sampler2D uThermalLow;   // per cell: temperature x weight, weight, hidden (0/1), depth borrowed (0/1)
 uniform sampler2D uPalette;      // row 0: temperature, row 1: distance
@@ -164,7 +152,8 @@ uniform float uPaletteHi;
 uniform float uAlphaLo;
 uniform float uAlphaHi;
 uniform float uAlpha;            // strongest color x freshness
-uniform int uMode;               // 0 overlay, 1 thermal, 2 depth, 3 camera only
+uniform int uMode;               // 0 overlay, 1 thermal, 2 depth
+uniform bool uOld;               // from a while ago
 uniform bool uDistorted;
 uniform vec4 uCamera4;           // fx, fy, cx, cy
 uniform vec4 uRadial;            // k1, k2, k3
@@ -178,7 +167,7 @@ float depthCode(float inv, float zMin, float zMax) {
 }
 
 float guide(ivec2 p) {
-    return floor(texelFetch(uCamera, clamp(p, ivec2(0), ivec2(uSize) - 1), 0).a * 255.0 + 0.5);
+    return floor(texelFetch(uGuide, clamp(p, ivec2(0), ivec2(uSize) - 1), 0).r * 255.0 + 0.5);
 }
 
 // The camera's color at a position of the straightened picture (in pixels).
@@ -196,11 +185,12 @@ vec3 camera(vec2 at) {
     return texture(uCamera, uv).rgb;
 }
 
-void main() {
+// FusionShade.pixel and .color for the pixel this fragment lies in.
+vec3 fused() {
     vec2 pos = ((vPos - 0.5) / uZoom + 0.5) * uSize;
     ivec2 p = ivec2(clamp(floor(pos), vec2(0.0), uSize - 1.0));     // the camera pixel this fragment lies in
     vec3 rgb = camera(pos - 0.5);
-    if (uMode == 3 || (uMode != 2 && !uThermal)) { oColor = vec4(rgb, 1.0); return; }
+    if (uMode != 2 && !uThermal) return rgb;
 
     // Joint bilateral upsampling over the 3x3 cells around the pixel's own cell: position x brightness.
     float g = guide(p);
@@ -227,15 +217,14 @@ void main() {
     float grey = dot(rgb, vec3(0.299, 0.587, 0.114));
 
     if (uMode == 2) {
-        if (inv <= 1e-8) { oColor = vec4(vec3(grey * 0.5), 1.0); return; }
+        if (inv <= 1e-8) return vec3(grey * 0.5);
         vec3 c = texelFetch(uPalette, ivec2(255 - int(depthCode(inv, ${FusionShade.DEPTH_NEAR_MM}, ${FusionShade.DEPTH_FAR_MM})), 1), 0).rgb;
         if (texelFetch(uThermalLow, cell, 0).a > 0.0) c = c * 0.55 + grey * 0.45;
-        oColor = vec4(c, 1.0);
-        return;
+        return c;
     }
 
     // The temperature, with the depth code as a third term so that color does not cross a depth edge.
-    float mine = depthCode(inv, 30.0, 6000.0);
+    float mine = depthCode(inv, ${ThermalMap.CODE_NEAR_MM}, ${ThermalMap.CODE_FAR_MM});
     float sumT = 0.0;
     float sumC = 0.0;
     float sumHidden = 0.0;
@@ -257,8 +246,7 @@ void main() {
 
     if (uMode == 0) {
         float a = known ? clamp((abs(temp - uAmbient) - uAlphaLo) / (uAlphaHi - uAlphaLo), 0.0, 1.0) * uAlpha : 0.0;
-        oColor = vec4(mix(rgb, heat, a), 1.0);
-        return;
+        return mix(rgb, heat, a);
     }
     vec3 c = known ? heat : vec3(grey * 0.4);
     float gx = guide(p + ivec2(1, -1)) + 2.0 * guide(p + ivec2(1, 0)) + guide(p + ivec2(1, 1))
@@ -266,6 +254,12 @@ void main() {
     float gy = guide(p + ivec2(-1, 1)) + 2.0 * guide(p + ivec2(0, 1)) + guide(p + ivec2(1, 1))
              - guide(p + ivec2(-1, -1)) - 2.0 * guide(p + ivec2(0, -1)) - guide(p + ivec2(1, -1));
     if (abs(gx) + abs(gy) >= ${FusionShade.EDGE}.0) c = c * 0.3 + 0.7;
+    return c;
+}
+
+void main() {
+    vec3 c = fused();
+    if (uOld) c = vec3(dot(c, vec3(0.213, 0.715, 0.072)));      // the grey of ColorMatrix.setSaturation(0), as in SightPicture
     oColor = vec4(c, 1.0);
 }
 """

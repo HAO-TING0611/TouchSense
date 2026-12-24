@@ -45,13 +45,12 @@ class MotionTest {
 
     @Test
     fun agreesWithOpenCv() {
-        // OpenCV's result for every pair of consecutive camera pictures, computed on untouched copies. It works in
-        // single precision, this in double.
+        // OpenCV's result for every pair of consecutive camera pictures. It works in single precision, this in double.
         var worst = 0.0
         for (name in listOf("pan8", "cup_150", "cup_300", "clutter")) {
             val g = Golden(name)
             val lum = g.bytes("lum_low_all")
-            val want = g.shifts("shifts_clean")
+            val want = g.shifts()
             val phase = PhaseCorrelation(80, 60)
             for (k in want.indices) {
                 val mine = phase.next(FloatArray(4800) { (lum[k * 4800 + it].toInt() and 0xFF).toFloat() })
@@ -87,26 +86,24 @@ class MotionTest {
     fun followsAPanningCamera() {
         // The camera sweeps past a hot cup at 57° a second while the thermal image is up to 0.25 s old.
         val g = Golden("pan8")
-        fun errors(options: FusionOptions, pcShifts: Boolean): List<Double> {
-            val replay = g.Replay(options, pcShifts)
+        fun errors(options: FusionOptions): List<Double> {
+            val replay = g.Replay(options)
             return g.frames.map { g.score(Golden.Full(replay.frames.getValue(it.rgb)), it).centroidCells }
         }
-        val app = errors(FusionOptions(), pcShifts = false)
-        val replayed = errors(FusionOptions(), pcShifts = true)
-        val off = errors(FusionOptions(motionComp = false), pcShifts = false)
+        val app = errors(FusionOptions())
+        val off = errors(FusionOptions(motionComp = false))
         val pc = g.frames.map { it.pc["centroid_cells"]!! }
         val pcOff = g.frames.map { it.pcNoMotion!!["centroid_cells"]!! }
         fun row(label: String, e: List<Double>) = println("  %-34s mean %.3f, worst %.3f cells  %s".format(label, e.average(), e.max(), e.joinToString(" ") { "%.2f".format(it) }))
         println("pan8, centre of the hot spot over ${app.size} pictures")
-        row("Kotlin, as the app runs", app)
-        row("Kotlin, PC's shifts", replayed)
+        row("Kotlin", app)
         row("PC", pc)
         row("Kotlin, no motion compensation", off)
         row("PC, no motion compensation", pcOff)
         assertTrue("worst ${app.max()} cells", app.max() <= 1.0)
         assertTrue("mean ${app.average()} cells", app.average() <= 0.25)
         assertTrue("compensation helps", app.average() < off.average() / 4)
-        for (i in pc.indices) assertEquals("picture $i", pc[i], replayed[i], 0.01)
+        for (i in pc.indices) assertEquals("picture $i", pc[i], app[i], 0.01)
         for (i in pcOff.indices) assertEquals("picture $i without compensation", pcOff[i], off[i], 0.01)
     }
 }

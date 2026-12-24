@@ -50,6 +50,5 @@ object Sight {
     val deep = Color(0xFF050F14)
     val raised = Color(0xFF163540)
     val on = Color.White
-    val soft = Color(0xFFA6BCC4)
     val teal = BrightTeal
 }

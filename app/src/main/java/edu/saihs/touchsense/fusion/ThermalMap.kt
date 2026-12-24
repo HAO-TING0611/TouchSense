@@ -18,6 +18,11 @@ internal object ThermalMap {
     private const val TOL_MM = 20f
     private const val MIX_RATIO = 1.3f
     private const val INF = Float.POSITIVE_INFINITY
+    private const val UNMIX_RADIUS = 5
+    /** The distances in mm where the depth code begins and ends. */
+    const val CODE_NEAR_MM = 30f
+    const val CODE_FAR_MM = 6000f
+    private val CODES_PER_LN = codesPerLn(CODE_NEAR_MM, CODE_FAR_MM)
 
     /** Per low-resolution pixel. [temp]: NaN outside the thermal image. [mixed]: the thermal pixel may blend two surfaces. */
     class Result(val temp: FloatArray, val visible: BooleanArray, val inside: BooleanArray, val mixed: BooleanArray)
@@ -36,7 +41,7 @@ internal object ThermalMap {
      */
     fun register(
         th: FusionCalib.Thermal, frame: FloatArray, inv: FloatArray, xn: DoubleArray, yn: DoubleArray, w: Int, h: Int,
-        motion: DoubleArray?, farMm: Float, occlusion: Boolean, tolRel: Double,
+        motion: DoubleArray?, farMm: Float, tolRel: Double,
     ): Result {
         val size = w * h
         val temp = FloatArray(size)
@@ -45,23 +50,22 @@ internal object ThermalMap {
         val v = FloatArray(size)
         val rho = FloatArray(size)
         val p = DoubleArray(3)
-        val q = DoubleArray(3)
         val uv = DoubleArray(2)
         for (i in 0 until size) {
             val z = (if (inv[i] > 0) 1f / max(inv[i], 1e-9f) else farMm).toDouble()
             p[0] = xn[i % w] * z; p[1] = yn[i / w] * z; p[2] = z
-            if (motion != null) { Geometry.apply(motion, p[0], p[1], p[2], q); p[0] = q[0]; p[1] = q[1]; p[2] = q[2] }
-            Geometry.applyTransposed(th.r, p[0] - th.t[0], p[1] - th.t[1], p[2] - th.t[2], q)
-            Geometry.thermalProject(th, q[0], q[1], q[2], uv)
+            if (motion != null) Geometry.apply(motion, p[0], p[1], p[2], p)
+            Geometry.applyTransposed(th.r, p[0] - th.t[0], p[1] - th.t[1], p[2] - th.t[2], p)
+            Geometry.thermalProject(th, p[0], p[1], p[2], uv)
             inside[i] = uv[0] >= -0.5 && uv[0] <= TW - 0.5 && uv[1] >= -0.5 && uv[1] <= TH - 0.5
             u[i] = if (inside[i]) uv[0].toFloat() else 0f
             v[i] = if (inside[i]) uv[1].toFloat() else 0f
-            rho[i] = sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).toFloat()
+            rho[i] = sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).toFloat()
             temp[i] = if (inside[i]) sample(frame, u[i], v[i]) else Float.NaN
         }
         val visible = inside.copyOf()
         val mixed = BooleanArray(size)
-        if (!occlusion || inside.none { it }) return Result(temp, visible, inside, mixed)
+        if (inside.none { it }) return Result(temp, visible, inside, mixed)
 
         val rw = TW * SUB
         val rh = TH * SUB
@@ -124,7 +128,7 @@ internal object ThermalMap {
     }
 
     /** Bilinear sample of the 32x24 image; the border pixels repeat outwards. */
-    private fun sample(frame: FloatArray, u: Float, v: Float): Float {
+    fun sample(frame: FloatArray, u: Float, v: Float): Float {
         val x = floor(u.toDouble())
         val y = floor(v.toDouble())
         val ax = u - x
@@ -137,13 +141,15 @@ internal object ThermalMap {
             frame[y1 + x0] * (ay * (1 - ax)) + frame[y1 + x1] * (ay * ax)).toFloat()
     }
 
+    /** Codes per unit of ln(distance) when 0 to 255 run from [nearMm] to [farMm]. */
+    fun codesPerLn(nearMm: Float, farMm: Float) = 255.0 / ln(farMm.toDouble() / nearMm)
+
     /**
-     * 1/Z as a code from 0 to 255 that is even in log distance, about 2 % a step between [zMin] and [zMax] mm;
+     * 1/Z as a code from 0 to 255 that is even in log distance, about 2 % a step, and begins at [nearMm];
      * 0 or unknown gives 255. The similarity of two depths is judged by the difference of their codes.
      */
-    fun depthCode(inv: Float, zMin: Float = 30f, zMax: Float = 6000f): Int {
-        val k = 255.0 / ln(zMax.toDouble() / zMin)
-        val code = ln((max(inv, 1e-9f) * zMin).toDouble()).toFloat() * -k
+    fun depthCode(inv: Float, nearMm: Float = CODE_NEAR_MM, codesPerLn: Double = CODES_PER_LN): Int {
+        val code = ln((max(inv, 1e-9f) * nearMm).toDouble()).toFloat() * -codesPerLn
         return if (code <= 0) 0 else if (code >= 255) 255 else code.toInt()
     }
 
@@ -181,6 +187,4 @@ internal object ThermalMap {
         }
         return sumT to sumC
     }
-
-    const val UNMIX_RADIUS = 5
 }

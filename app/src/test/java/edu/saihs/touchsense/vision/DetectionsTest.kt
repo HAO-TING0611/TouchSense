@@ -1,5 +1,7 @@
 package edu.saihs.touchsense.vision
 
+import edu.saihs.touchsense.model.Box
+import edu.saihs.touchsense.model.Detection
 import edu.saihs.touchsense.model.Hazard
 import edu.saihs.touchsense.model.Thing
 import org.junit.Assert.assertEquals

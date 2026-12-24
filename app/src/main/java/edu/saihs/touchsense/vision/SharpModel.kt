@@ -5,12 +5,12 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.res.AssetManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.SystemClock
+import edu.saihs.touchsense.model.Box
 import edu.saihs.touchsense.model.Hazard
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -44,20 +44,21 @@ class SharpModel(assets: AssetManager) : SharpEyes {
     private var secondHalf = false
     /** What a slow phone saw in the other two directions, one picture ago. */
     private var otherHalf = emptyList<Found>()
+    private var otherHalfNs = 0L
 
-    override fun look(jpeg: ByteArray): Look {
+    override fun look(picture: SharpVision.Picture, keep: Boolean): Look {
         val started = SystemClock.elapsedRealtime()
-        val picture = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return Look.Unreadable
+        val bitmap = picture.bitmap ?: return Look.Unreadable
         // The model takes a square: scale the picture to fit, gray around it.
-        val scale = SIZE.toFloat() / maxOf(picture.width, picture.height)
-        val w = picture.width * scale
-        val h = picture.height * scale
+        val scale = SIZE.toFloat() / maxOf(bitmap.width, bitmap.height)
+        val w = bitmap.width * scale
+        val h = bitmap.height * scale
         val area = RectF((SIZE - w) / 2, (SIZE - h) / 2, (SIZE + w) / 2, (SIZE + h) / 2)
         Canvas(square).apply {
             drawColor(Color.rgb(114, 114, 114))
-            drawBitmap(picture, null, area, paint)
+            drawBitmap(bitmap, null, area, paint)
         }
-        picture.recycle()
+        if (!keep) bitmap.recycle()
         square.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
         if (!view.clear(brightness(area))) return Look.TooDark
 
@@ -65,13 +66,14 @@ class SharpModel(assets: AssetManager) : SharpEyes {
         // picture: the glove warns when 2 of the last 3 results show something sharp, so every other one is enough.
         secondHalf = !secondHalf
         val halves = if (secondHalf) listOf(SIDEWAYS, UPRIGHT) else listOf(UPRIGHT, SIDEWAYS)
-        val found = halves[0].flatMap { inPicture(it, area) }.toMutableList()
-        val first = found.toList()
+        val first = halves[0].flatMap { inPicture(it, area) }
         val fast = SystemClock.elapsedRealtime() - started <= HALF_MS
-        if (fast) halves[1].flatMapTo(found) { inPicture(it, area) }
-        // Only for the screen: the picture before still tells what is there in the directions left out this time.
-        val shown = if (fast) found else found + otherHalf
+        val found = if (fast) first + halves[1].flatMap { inPicture(it, area) } else first
+        // Only for the screen: the picture before still tells what is there in the directions left out this time, unless
+        // nobody has looked for a while.
+        val shown = if (fast || picture.arrivedNs - otherHalfNs > OTHER_HALF_NS) found else found + otherHalf
         otherHalf = first
+        otherHalfNs = picture.arrivedNs
         return Look.Clear(sharpOnly(found, hazards), dropRepeats(shown, 0.5f).map { f -> kinds[f.kind].let { Recognized(it.thing, it.hazard, it.body, f.confidence, f.box) } })
     }
 
@@ -96,8 +98,8 @@ class SharpModel(assets: AssetManager) : SharpEyes {
         OnnxTensor.createTensor(env, input, longArrayOf(1, 3, SIZE.toLong(), SIZE.toLong())).use { tensor ->
             session.run(mapOf("image" to tensor)).use { result ->
                 val output = result[0] as OnnxTensor
-                val scores = output.floatBuffer.let { b -> FloatArray(b.remaining()).also(b::get) }
-                return readOutput(scores, output.info.shape[2].toInt(), SIZE)
+                // floatBuffer is a copy already, as large as the output.
+                return readOutput(output.floatBuffer.array(), output.info.shape[2].toInt(), SIZE)
             }
         }
     }
@@ -134,5 +136,7 @@ class SharpModel(assets: AssetManager) : SharpEyes {
         val SIDEWAYS = listOf(Turn.RIGHT, Turn.LEFT)
         /** Twice this leaves room for sending: the glove calls a result old after 500 ms. */
         const val HALF_MS = 150L
+        /** More than the second between two looks while only Home shows the names. */
+        const val OTHER_HALF_NS = 1_500_000_000L
     }
 }

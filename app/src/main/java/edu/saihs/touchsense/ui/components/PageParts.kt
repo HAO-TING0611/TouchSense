@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -241,14 +243,26 @@ fun SettingRow(icon: ImageVector, title: String, value: String?, onClick: () -> 
     Icon(Signs.forward, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+/** What a row is about, and in small what there is to say about it. */
+@Composable
+fun RowScope.TitleAndText(title: String, text: String?, modifier: Modifier = Modifier) = Column(modifier.weight(1f)) {
+    Text(title, style = MaterialTheme.typography.titleSmall)
+    if (text != null) Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Something that is on or off; the whole row can be pressed. */
+@Composable
+fun SwitchRow(title: String, text: String?, on: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) =
+    InfoRow(Modifier.toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = onChange)) {
+        TitleAndText(title, text)
+        Switch(checked = on, onCheckedChange = null, enabled = enabled)
+    }
+
 /** Something to know, with a drawing of it at the left. */
 @Composable
 fun NoteRow(title: String, text: String?, onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, sign: @Composable () -> Unit) = InfoRow(modifier, onClick) {
     sign()
-    Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
-        if (text != null) Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    TitleAndText(title, text, Modifier.padding(vertical = 2.dp))
     if (onClick != null) Icon(Signs.forward, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -305,7 +319,7 @@ fun EvenRows(modifier: Modifier = Modifier, gap: Dp = 6.dp, content: @Composable
 }
 
 enum class MainTab(val icon: ImageVector, @param:StringRes val label: Int) {
-    HOME(Signs.eyeOpen, R.string.nav_home), ALERTS(Signs.bell, R.string.nav_alerts), DEVICE(Signs.hand, R.string.nav_device)
+    HOME(Signs.eyeOpen, R.string.nav_home), ALERTS(Signs.bell, R.string.alerts), DEVICE(Signs.hand, R.string.nav_device)
 }
 
 /** The height of the floating bar, or its width at the side of the screen. */
@@ -352,7 +366,7 @@ fun BigText(text: String, size: Float, modifier: Modifier = Modifier, color: Col
     Box(modifier.heightIn(min = with(LocalDensity.current) { line.toDp() }), contentAlignment = Alignment.CenterStart) {
         Text(
             text, style = MaterialTheme.typography.displayMedium.copy(fontSize = size.sp, lineHeight = line), color = color, maxLines = 1, softWrap = false,
-            autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = size.sp, stepSize = 2.sp),
+            autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = size.sp, stepSize = 2.sp),
         )
     }
 }

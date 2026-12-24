@@ -5,7 +5,7 @@ import kotlin.math.min
 
 /** The two color scales of the fused picture, 256 colors each as 0xRRGGBB. */
 object Palettes {
-    /** Temperature: the app's iron palette (same stops and rounding as ui/detail/HeatVision.kt). */
+    /** Temperature: the iron palette, same stops as the original web dashboard. */
     val iron: IntArray = run {
         val stops = arrayOf(
             intArrayOf(0, 0, 0), intArrayOf(32, 0, 96), intArrayOf(128, 0, 128), intArrayOf(220, 40, 40),

@@ -24,16 +24,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import edu.saihs.touchsense.R
 import edu.saihs.touchsense.link.ConnectionState
-import edu.saihs.touchsense.link.DeviceRepository
 import edu.saihs.touchsense.link.GloveProtocol
 import edu.saihs.touchsense.link.SavedDevice
 import edu.saihs.touchsense.link.Signal
 import edu.saihs.touchsense.model.Buzz
-import edu.saihs.touchsense.model.DeviceStatus
 import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.model.SharpState
 import edu.saihs.touchsense.ui.components.CardPage
@@ -62,10 +58,11 @@ import edu.saihs.touchsense.ui.glove.GloveState
 import edu.saihs.touchsense.ui.glove.GloveViewer
 import edu.saihs.touchsense.ui.glove.Note
 import edu.saihs.touchsense.ui.glove.Part
+import edu.saihs.touchsense.ui.glove.at
 import edu.saihs.touchsense.ui.glove.faultsOf
 import edu.saihs.touchsense.ui.glove.feltNow
-import edu.saihs.touchsense.ui.glove.gloveState
-import edu.saihs.touchsense.ui.glove.headline
+import edu.saihs.touchsense.ui.glove.forTitle
+import edu.saihs.touchsense.ui.glove.onModel
 import edu.saihs.touchsense.ui.glove.pieces
 import edu.saihs.touchsense.ui.glove.rememberGloveModel
 import edu.saihs.touchsense.ui.glove.whereNearest
@@ -76,14 +73,6 @@ import edu.saihs.touchsense.ui.settings.currentLanguageLabel
 import edu.saihs.touchsense.ui.theme.AppTheme
 import edu.saihs.touchsense.ui.theme.Round
 import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
-
-class GlovePageViewModel(repo: DeviceRepository) : ViewModel() {
-    val state: StateFlow<GloveState> = repo.gloveState().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GloveState())
-    val signal: StateFlow<Signal?> = repo.signal
-}
 
 /** The glove itself: a model whose parts tell how they are, and what can be set. */
 @Composable
@@ -100,9 +89,8 @@ fun DeviceScreen(
     var chosen by rememberSaveable { mutableStateOf<Part?>(null) }
     BackHandler(chosen != null) { chosen = null }
     val faults = faultsOf(g)
-    // The one that takes the place of "All parts are fine": best one that the model can point at.
-    val told = faults.filter { it.onModel }.let { all -> all.firstOrNull { it.broken } ?: all.firstOrNull() } ?: faults.firstOrNull { it.broken && it.part != null }
-    val s = g.status.takeIf { g.connected }
+    val told = faults.forTitle()
+    val s = g.status
     CardPage(
         contentPadding,
         top = {
@@ -142,9 +130,6 @@ fun DeviceScreen(
     )
 }
 
-/** Whether the model has the part. */
-private val Fault.onModel: Boolean get() = part?.pieces?.isNotEmpty() == true
-
 // ---------------------------------------------------------------- The model and what is written on it
 
 @Composable
@@ -152,21 +137,27 @@ private fun GloveModelCard(g: GloveState, signal: Signal?, faults: List<Fault>, 
     val loaded = rememberGloveModel()
     var failed by remember { mutableStateOf(false) }
     val model = loaded?.getOrNull()?.takeIf { !failed }
-    val searching = g.connection == ConnectionState.Connecting
     val broken = faults.filter { it.broken }.mapNotNull { it.part }.toSet()
+    val facts = if (chosen != null && faults.at(chosen) == null) notesOn(chosen, g, signal) else emptyList()
     val place = Modifier.fillMaxWidth().height(if (isWide()) 236.dp else 310.dp)
     val head: @Composable BoxScope.() -> Unit = {
         if (chosen != null) {
-            PartTitle(chosen, g, faults.firstOrNull { it.part == chosen })
+            PartTitle(chosen, g, faults.at(chosen))
             PlainIconButton(Signs.close, stringResource(R.string.cd_whole_glove), { onChoose(null) }, Modifier.align(Alignment.TopEnd).padding(6.dp))
-        } else if (told == null) Title(
-            stringResource(if (g.connected) R.string.parts_fine else if (searching) R.string.searching_title else R.string.offline_title),
-            stringResource(if (g.connected) R.string.parts_hint else if (searching) R.string.searching_body else whyOffline(g)),
-        ) else if (model == null || !told.onModel) Title(stringResource(told.title), stringResource(told.text), told.broken)
+        } else if (told == null) {
+            val (title, text) = when {
+                g.status != null -> R.string.parts_fine to R.string.parts_hint
+                // Linked, but the glove has not told yet how it is.
+                g.connected -> R.string.first_reading to R.string.parts_hint
+                g.connection == ConnectionState.Connecting -> R.string.searching_title to R.string.searching_body
+                else -> R.string.offline_title to whyOffline(g)
+            }
+            Title(stringResource(title), stringResource(text))
+        } else if (model == null || !told.onModel) Title(stringResource(told.title), stringResource(told.text), told.broken)
     }
     if (model != null) {
         val notes = when {
-            chosen != null -> if (faults.none { it.part == chosen }) notesOn(chosen, g, signal) else emptyList()
+            chosen != null -> facts
             told?.onModel == true -> listOf(Note(stringResource(told.title), stringResource(told.text), told.part!!.pieces, Alignment.TopStart, bad = told.broken))
             else -> emptyList()
         }
@@ -174,12 +165,19 @@ private fun GloveModelCard(g: GloveState, signal: Signal?, faults: List<Fault>, 
     } else Box(place, Alignment.Center) {
         // Without the graphics chip there is still the flat drawing.
         if (loaded != null) GloveDrawing(
-            { p -> if (!g.connected) PartLook.UNKNOWN else faults.firstOrNull { it.part == p }?.let { if (it.broken) PartLook.BROKEN else PartLook.RESTING } ?: PartLook.FINE },
-            g.status?.batteryPercent, g.status?.motors ?: Motor.fitted(g.motors), Modifier.padding(horizontal = 12.dp),
+            { p ->
+                val fault = faults.at(p)
+                when {
+                    fault?.part == p -> if (fault.broken) PartLook.BROKEN else PartLook.RESTING
+                    fault != null || g.status == null -> PartLook.UNKNOWN
+                    else -> PartLook.FINE
+                }
+            },
+            g.status?.batteryPercent, g.status?.motors ?: Motor.ALL, Modifier.padding(horizontal = 12.dp),
         )
         head()
-        if (chosen != null) Text(
-            notesOn(chosen, g, signal).joinToString("\n") { "${it.label}  ${it.value}" }, Modifier.align(Alignment.BottomStart).padding(horizontal = 22.dp, vertical = 10.dp),
+        if (facts.isNotEmpty()) Text(
+            facts.joinToString("\n") { "${it.label}  ${it.value}" }, Modifier.align(Alignment.BottomStart).padding(horizontal = 22.dp, vertical = 10.dp),
             style = MaterialTheme.typography.bodyMedium,
         )
     }
@@ -201,31 +199,31 @@ private fun Title(title: String, text: String, bad: Boolean = false) = Column(
 @Composable
 private fun PartTitle(part: Part, g: GloveState, fault: Fault?) =
     if (fault != null) Title(stringResource(fault.title), stringResource(fault.text), fault.broken)
-    else Title(stringResource(part.fullName), stringResource(if (g.connected) R.string.part_fine else R.string.part_unknown))
+    else Title(stringResource(part.fullName), stringResource(if (g.status != null) R.string.part_fine else if (g.connected) R.string.no_readings else R.string.part_unknown))
 
 /** The motors that run at this moment. */
 @Composable
 private fun busyPieces(g: GloveState): Set<String> {
-    val buzz = feltNow(g, headline(g, null))?.buzz.orEmpty()
+    val buzz = feltNow(g)?.buzz.orEmpty()
     val beat = rememberBeat(buzz)
     return motorPieces(if (beat == WHOLE) buzz else listOfNotNull(buzz.getOrNull(beat)))
 }
 
-/** The motors of [buzz], as far as the model has them: it has one at each side, one in front and one behind. */
+/** The motors of [buzz] in the model. */
 private fun motorPieces(buzz: List<Buzz>): Set<String> {
     val all = buzz.fold(0) { m, b -> m or b.motors }
     return MOTOR_PIECES.filterKeys { all and it.mask != 0 }.values.toSet()
 }
 
 private val MOTOR_PIECES = mapOf(
-    Motor.FINGER_LEFT to "motor_l", Motor.FINGER_MIDDLE to "motor_f", Motor.FINGER_RIGHT to "motor_r",
-    Motor.WRIST_LEFT to "motor_l", Motor.WRIST_MIDDLE to "motor_b", Motor.WRIST_RIGHT to "motor_r",
+    Motor.LEFT to "motor_l", Motor.FRONT to "motor_f", Motor.RIGHT to "motor_r", Motor.BACK to "motor_b",
 )
 
 /** What the glove tells about [part], the most important first. */
 @Composable
 private fun notesOn(part: Part, g: GloveState, signal: Signal?): List<Note> {
-    val s = g.status.takeIf { g.connected } ?: return emptyList()
+    val s = g.status ?: return emptyList()
+    val buzz = feltNow(g)?.buzz.orEmpty()
     @Composable fun cm(v: Int) = stringResource(R.string.value_cm, v)
     val facts: List<Pair<String, String>> = when (part) {
         Part.BATTERY -> listOf(
@@ -252,9 +250,9 @@ private fun notesOn(part: Part, g: GloveState, signal: Signal?): List<Note> {
             } to stringResource(R.string.function_sharp),
         )
         Part.MOTORS -> listOfNotNull(
-            (if (s.motorCount == s.motorsFitted) stringResource(R.string.fact_all_on) else stringResource(R.string.fact_some_off, s.motorsFitted - s.motorCount)) to stringResource(R.string.part_motors),
+            (if (s.motors == Motor.ALL) stringResource(R.string.fact_all_on) else stringResource(R.string.fact_some_off, Motor.entries.size - s.motorCount)) to stringResource(R.string.part_motors),
             stringResource(R.string.battery_percent, s.strengthPercent) to stringResource(R.string.strength),
-            feltNow(g, headline(g, null))?.let { running(it.buzz, s) },
+            running(buzz),
         )
         Part.BOARD -> listOfNotNull(
             s.sensorFirmware to stringResource(R.string.fact_sensor_firmware), s.cameraFirmware?.let { it to stringResource(R.string.fact_camera_firmware) },
@@ -262,26 +260,21 @@ private fun notesOn(part: Part, g: GloveState, signal: Signal?): List<Note> {
         )
         Part.DISPLAY -> emptyList()
     }
-    val running = if (part == Part.MOTORS) motorPieces(feltNow(g, headline(g, null))?.buzz.orEmpty()) else emptySet()
+    val running = if (part == Part.MOTORS) motorPieces(buzz) else emptySet()
     return facts.zip(listOf(Alignment.BottomStart, Alignment.BottomEnd, Alignment.TopEnd)) { (value, label), at ->
         // The label goes on from the value above it; what motors do now belongs to those that do it.
         Note(value, label.replaceFirstChar { it.lowercase() }, running.takeIf { it.isNotEmpty() && at == Alignment.TopEnd } ?: part.pieces, at)
     }
 }
 
-private val SIDES = listOf(R.string.fact_left, R.string.fact_middle, R.string.fact_right)
-
 /** Which motors run now, in a word short enough to stand beside them. */
 @Composable
-private fun running(buzz: List<Buzz>, s: DeviceStatus): Pair<String, String> {
+private fun running(buzz: List<Buzz>): Pair<String, String> {
     val on = Motor.entries.filter { m -> buzz.any { it.motors and m.mask != 0 } }
     if (on.isEmpty()) return stringResource(R.string.fact_still) to stringResource(R.string.fact_now)
-    val four = Motor.isFour(s.motors)
-    // With six, the two of one side are one place: the model has one motor there.
-    val places = on.map { m -> if (four && m == Motor.FINGER_MIDDLE) R.string.fact_front else if (four && m == Motor.WRIST_MIDDLE) R.string.fact_back else SIDES[m.bit % 3] }.distinct()
-    val word = when {
-        places.size == 1 -> stringResource(places[0])
-        on.size == s.motorsFitted -> stringResource(R.string.fact_all)
+    val word = when (on.size) {
+        1 -> stringResource(when (on[0]) { Motor.LEFT -> R.string.fact_left; Motor.FRONT -> R.string.fact_front; Motor.RIGHT -> R.string.fact_right; Motor.BACK -> R.string.fact_back })
+        Motor.entries.size -> stringResource(R.string.fact_all)
         else -> stringResource(R.string.fact_count, on.size)
     }
     return word to stringResource(R.string.fact_running)

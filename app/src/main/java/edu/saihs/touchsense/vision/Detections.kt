@@ -1,5 +1,7 @@
 package edu.saihs.touchsense.vision
 
+import edu.saihs.touchsense.model.Box
+import edu.saihs.touchsense.model.Detection
 import edu.saihs.touchsense.model.Hazard
 import edu.saihs.touchsense.model.Thing
 import kotlin.math.max
@@ -7,22 +9,6 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 // The same steps as tools/pc_vision/detect.py. No Android dependency, so the unit tests cover it.
-
-/** Left, top, right and bottom, 0-1 of the picture. */
-data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
-    private val area get() = (right - left) * (bottom - top)
-
-    /** How much two boxes cover each other: 0 = not at all, 1 = the same. */
-    fun overlap(b: Box): Float {
-        val w = min(right, b.right) - max(left, b.left)
-        val h = min(bottom, b.bottom) - max(top, b.top)
-        if (w <= 0 || h <= 0) return 0f
-        return w * h / (area + b.area - w * h)
-    }
-}
-
-/** A sharp object in the picture. */
-data class Detection(val hazard: Hazard, val confidence: Float, val box: Box)
 
 /** Anything recognised in the picture, for showing it; the glove only gets [Detection]s. */
 data class Recognized(
@@ -78,15 +64,19 @@ const val CONFIDENCE_FLOOR = 0.25f
  */
 fun readOutput(out: FloatArray, count: Int, size: Int): List<Found> {
     val kinds = out.size / count - 4
+    // The best kind at each place. The scores of one kind lie side by side, so going through them kind by kind is faster.
+    val kind = IntArray(count)
+    val confidence = FloatArray(count)
+    for (k in 0 until kinds) for (i in 0 until count) {
+        val score = out[(4 + k) * count + i]
+        if (score > confidence[i]) { confidence[i] = score; kind[i] = k }
+    }
     val found = mutableListOf<Found>()
     for (i in 0 until count) {
-        var kind = 0
-        for (k in 1 until kinds) if (out[(4 + k) * count + i] > out[(4 + kind) * count + i]) kind = k
-        val confidence = out[(4 + kind) * count + i]
-        if (confidence <= CONFIDENCE_FLOOR) continue
+        if (confidence[i] <= CONFIDENCE_FLOOR) continue
         val x = out[i] / size; val y = out[count + i] / size
         val w = out[2 * count + i] / size / 2; val h = out[3 * count + i] / size / 2
-        found += Found(kind, confidence, Box(x - w, y - h, x + w, y + h))
+        found += Found(kind[i], confidence[i], Box(x - w, y - h, x + w, y + h))
     }
     return dropRepeats(found, 0.7f)
 }

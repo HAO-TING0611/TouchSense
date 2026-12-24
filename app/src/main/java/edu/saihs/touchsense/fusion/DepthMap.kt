@@ -53,12 +53,9 @@ internal object DepthMap {
         val zs = DoubleArray(N * N) { if (valid[it]) z[it].toDouble() else Double.NaN }
 
         val p = DoubleArray(3)
-        val q = DoubleArray(3)
-        // Ray (x, y, 1) of the sensor at depth d -> low-resolution pixel and 1/Z in the camera; false behind the camera.
-        fun project(x: Double, y: Double, d: Double, out: DoubleArray): Boolean {
-            Geometry.apply(tof.r, x * d, y * d, d, p)
-            p[0] += tof.t[0]; p[1] += tof.t[1]; p[2] += tof.t[2]
-            if (motion != null) { Geometry.apply(motion, p[0], p[1], p[2], q); p[0] = q[0]; p[1] = q[1]; p[2] = q[2] }
+        // A place in the sensor's 8x8 zones at depth d -> low-resolution pixel and 1/Z in the camera; false behind the camera.
+        fun project(column: Double, row: Double, d: Double, out: DoubleArray): Boolean {
+            Geometry.tofPoint(tof, column, row, d, motion, p)
             if (!(p[2] > 1.0)) return false
             out[0] = k[0] * p[0] / p[2] + k[2]
             out[1] = k[1] * p[1] / p[2] + k[3]
@@ -73,7 +70,7 @@ internal object DepthMap {
         val seen = BooleanArray(N * N)
         val o = DoubleArray(3)
         for (i in 0 until N * N) {
-            seen[i] = valid[i] && project((i % N - tof.cx) / tof.fx, (i / N - tof.cy) / tof.fy, zs[i], o)
+            seen[i] = valid[i] && project((i % N).toDouble(), (i / N).toDouble(), zs[i], o)
             if (seen[i]) { u[i] = o[0]; v[i] = o[1]; invZone[i] = o[2] }
         }
         val broken = breaks(zs, edgeRatio)
@@ -88,13 +85,9 @@ internal object DepthMap {
         val qx = IntArray(4)
         val qy = IntArray(4)
         for (i in order) {
-            val x0 = (i % N - 0.5 - tof.cx) / tof.fx
-            val x1 = (i % N + 0.5 - tof.cx) / tof.fx
-            val y0 = (i / N - 0.5 - tof.cy) / tof.fy
-            val y1 = (i / N + 0.5 - tof.cy) / tof.fy
             var whole = true
             for (c in 0..3) {
-                if (!project(if (c == 1 || c == 2) x1 else x0, if (c >= 2) y1 else y0, zs[i], o)) { whole = false; break }
+                if (!project(i % N + if (c == 1 || c == 2) 0.5 else -0.5, i / N + if (c >= 2) 0.5 else -0.5, zs[i], o)) { whole = false; break }
                 cornerX[corners + c] = o[0].toFloat()
                 cornerY[corners + c] = o[1].toFloat()
                 qx[c] = Math.rint(o[0] * (1 shl FIX)).toInt()
@@ -193,7 +186,6 @@ internal object DepthMap {
      * Used only to tell boundary zones, not to draw the mesh: three readings in a line by chance are common.
      */
     private fun surfaceBreaks(z: DoubleArray, broken: Array<BooleanArray>, planar: Double): Array<BooleanArray> {
-        if (planar <= 0) return broken
         val inv = DoubleArray(N * N) { 1.0 / z[it] }
         val out = Array(4) { broken[it].copyOf() }
         for (dir in 0..3) {

@@ -10,11 +10,23 @@ import edu.saihs.touchsense.link.SavedDevice
 import edu.saihs.touchsense.link.Signal
 import edu.saihs.touchsense.model.DeviceStatus
 import edu.saihs.touchsense.model.GloveFunction
+import edu.saihs.touchsense.model.HeatLevels
 import edu.saihs.touchsense.model.Motor
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Activity-wide device state + commands (top bar, settings sheet). */
 class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
@@ -22,7 +34,7 @@ class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
     val status: StateFlow<DeviceStatus?> = repo.status
     val device: StateFlow<SavedDevice?> = repo.device
     val signal: StateFlow<Signal?> = repo.signal
-    val motors: StateFlow<Int> = repo.motors
+    val lastStatus: StateFlow<DeviceStatus?> = repo.lastStatus
 
     /** See [edu.saihs.touchsense.link.GloveLink]. */
     fun signalTrace(seconds: Int): List<Int?> = repo.signalTrace(seconds)
@@ -32,40 +44,64 @@ class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
     /** One-off snackbar messages (string resource ids). */
     val messages: SharedFlow<Int> = _messages
 
-    private fun command(@StringRes success: Int?, block: suspend () -> Boolean) = viewModelScope.launch {
+    /** Ends when the glove has refused, or has taken it and [status] says so ([done]): then a page can show the status again. */
+    private fun command(@StringRes success: Int? = null, done: (DeviceStatus) -> Boolean = { true }, block: suspend () -> Boolean) = viewModelScope.launch {
         val ok = block()
         if (!ok) _messages.emit(if (status.value == null) R.string.msg_not_connected else R.string.msg_not_accepted)
         else if (success != null) _messages.emit(success)
+        // The status follows the glove's answer within a few ms.
+        if (ok) withTimeoutOrNull(1_000) { status.first { it == null || done(it) } }
     }
 
-    fun setFunction(function: GloveFunction, on: Boolean) = command(null) { repo.setFunction(function, on) }
-    fun setMotor(motor: Motor, enabled: Boolean) = command(null) { repo.setMotorsEnabled(motor.mask, enabled) }
-    /** The two that a glove with four motors does not have. */
-    fun switchOnWristSides() = command(null) { repo.setMotorsEnabled(Motor.SIX xor Motor.FOUR, true) }
-    fun setStrength(value: Int) = command(null) { repo.setMotorStrength(value) }
-    fun setBuzzer(on: Boolean) = command(null) { repo.setBuzzer(on) }
-    fun setNearDistance(cm: Int) = command(null) { repo.setNearDistance(cm) }
-    fun selfTest() = command(if (Motor.isFour(motors.value)) R.string.msg_testing_motors_four else R.string.msg_testing_motors) { repo.testMotors() }
-    fun setLevels(caution: Float, warning: Float, critical: Float, cold: Float) =
-        command(null) { repo.setLevels(caution, warning, critical, cold) }
+    fun setFunction(function: GloveFunction, on: Boolean) = command { repo.setFunction(function, on) }
+    fun setMotor(motor: Motor, enabled: Boolean) = command { repo.setMotorEnabled(motor, enabled) }
+    fun setStrength(value: Int) = command(done = { it.motorStrength == value }) { repo.setMotorStrength(value) }
+    fun setBuzzer(on: Boolean) = command { repo.setBuzzer(on) }
+    fun setNearDistance(cm: Int) = command(done = { it.nearCm == cm }) { repo.setNearDistance(cm) }
+    fun selfTest() = command(R.string.msg_testing_motors) { repo.testMotors() }
+
+    /** What the user has just set, until the glove has taken or refused it. */
+    private val editedLevels = MutableStateFlow<HeatLevels?>(null)
+
+    /** The alert levels as the user sets them, else the glove's own; without a link the last ones known. */
+    val levels: StateFlow<HeatLevels> = combine(editedLevels, status.mapNotNull { it?.levels }.onStart { emit(HeatLevels.DEFAULT) }) { edited, own -> edited ?: own }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, HeatLevels.DEFAULT)
+
+    init {
+        viewModelScope.launch {
+            editedLevels.sendLast { new -> command(done = { it.levels == new }) { repo.setLevels(new) }.join() }
+        }
+    }
+
+    fun setLevels(new: HeatLevels) { editedLevels.value = new }
 
     fun clearHistory() = viewModelScope.launch {
-        repo.clearHistory()
+        repo.history.clear()
         _messages.emit(R.string.msg_history_cleared)
     }
 
     /** Deletes an alert and offers Undo through [undoable]. */
     fun deleteAlert(id: Long) = viewModelScope.launch {
-        val removed = repo.deleteAlert(id) ?: return@launch
-        _undoable.emit(Undoable(R.string.msg_alert_deleted) { viewModelScope.launch { repo.restoreAlert(removed) } })
+        val removed = repo.history.delete(id) ?: return@launch
+        _undoable.emit(Undoable(R.string.msg_alert_deleted) { viewModelScope.launch { repo.history.restore(removed) } })
     }
 
     data class Undoable(@param:StringRes val message: Int, val undo: () -> Unit)
     private val _undoable = MutableSharedFlow<Undoable>(extraBufferCapacity = 4)
     val undoable: SharedFlow<Undoable> = _undoable
     fun forget() = repo.forget()
-    val userDisconnected: StateFlow<Boolean> = repo.userDisconnected
-    fun connect() = repo.connect()
+    fun connect() = repo.start()
     fun select(device: SavedDevice) = repo.select(device)
-    fun disconnect() = repo.disconnect()
 }
+
+/**
+ * Gives [send] what the user has set, and forgets it when that has ended, also after a refusal: the page then shows the
+ * glove's own value again. One tap is one degree, so there are often several in a row: only the last one is sent.
+ */
+@OptIn(FlowPreview::class)
+internal suspend fun <T : Any> MutableStateFlow<T?>.sendLast(calmMs: Long = 700, send: suspend (T) -> Unit) =
+    // debounce has to see the null too: it replaces a value that waits there since the last sending and was taken back.
+    debounce(calmMs).filterNotNull().collect { new ->
+        send(new)
+        compareAndSet(new, null)
+    }

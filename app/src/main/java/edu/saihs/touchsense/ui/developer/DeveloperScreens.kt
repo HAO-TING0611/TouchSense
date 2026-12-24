@@ -1,5 +1,6 @@
 package edu.saihs.touchsense.ui.developer
 
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -22,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,12 +45,11 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import edu.saihs.touchsense.R
-import edu.saihs.touchsense.link.ConnectionState
 import edu.saihs.touchsense.link.Distance
 import edu.saihs.touchsense.link.DistanceFilter
 import edu.saihs.touchsense.link.GloveProtocol
-import edu.saihs.touchsense.model.DeviceStatus
 import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.ui.components.BackLine
@@ -62,8 +63,8 @@ import edu.saihs.touchsense.ui.components.Number
 import edu.saihs.touchsense.ui.components.PartLook
 import edu.saihs.touchsense.ui.components.PlainIconButton
 import edu.saihs.touchsense.ui.components.Signs
+import edu.saihs.touchsense.ui.components.TitleAndText
 import edu.saihs.touchsense.ui.components.TwoNumbers
-import edu.saihs.touchsense.ui.components.placeName
 import edu.saihs.touchsense.ui.detail.HeatVision
 import edu.saihs.touchsense.ui.glove.Part
 import edu.saihs.touchsense.ui.theme.AppTheme
@@ -71,6 +72,8 @@ import edu.saihs.touchsense.ui.theme.Round
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
 
 /** Something to know before there is anything to show. */
 @Composable
@@ -93,8 +96,8 @@ private fun Table(title: String, vararg rows: Pair<String, String>) = InfoCard {
 // ---------------------------------------------------------------- Sensor view
 
 @Composable
-fun SensorViewScreen(state: SensorViewState, status: DeviceStatus?, onTogglePause: () -> Unit, onBack: () -> Unit, contentPadding: PaddingValues = PaddingValues()) {
-    val linked = state.problem == null
+fun SensorViewScreen(state: SensorViewState, onTogglePause: () -> Unit, onBack: () -> Unit, contentPadding: PaddingValues = PaddingValues()) {
+    val linked = state.linked
     CardPage(
         contentPadding,
         top = {
@@ -104,23 +107,20 @@ fun SensorViewScreen(state: SensorViewState, status: DeviceStatus?, onTogglePaus
         },
         main = {
             val frame = state.frame
-            when {
-                !linked -> Message(stringResource(R.string.connect_to_view))
-                status?.sensorOk == false -> Message(stringResource(R.string.sensor_no_camera))
-                frame == null -> Message(stringResource(R.string.sensor_waiting))
-                else -> MainCard {
-                    HeatVision(frame)
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
-                        Stat(R.string.stat_min, state.minC)
-                        Stat(R.string.stat_max, state.maxC)
-                        Stat(R.string.stat_avg, state.avgC)
-                        Stat(R.string.stat_center, state.centerC)
-                    }
-                    Text(
-                        if (state.paused) stringResource(R.string.paused) else stringResource(R.string.fps, state.fps), Modifier.padding(start = 22.dp, bottom = 16.dp),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            // The last image stays through a gap, but not when it is known why no other one comes.
+            if (frame == null || state.problem != null && state.cameMs == 0L) Message(stringResource(whyNoImage(linked, state.problem)))
+            else MainCard {
+                HeatVision(frame)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
+                    Stat(R.string.stat_min, state.minC)
+                    Stat(R.string.stat_max, state.maxC)
+                    Stat(R.string.stat_avg, state.avgC)
+                    Stat(R.string.stat_center, state.centerC)
                 }
+                Text(
+                    if (state.paused) stringResource(R.string.paused) else stringResource(R.string.fps, state.fps), Modifier.padding(start = 22.dp, bottom = 16.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
         more = { if (linked) DistanceGrid(state.distance) },
@@ -159,13 +159,12 @@ private fun DistanceGrid(distance: Distance?) = InfoCard {
 
 @Composable
 fun LiveDataScreen(state: LiveDataState, onBack: () -> Unit, contentPadding: PaddingValues = PaddingValues()) {
-    val s = state.status.takeIf { state.connection == ConnectionState.Connected }
+    val s = state.status
     CardPage(
         contentPadding,
         top = { BackLine(stringResource(R.string.live_data), onBack) },
         main = {
-            if (s == null) Message(stringResource(R.string.connect_to_view))
-            else if (!s.sensorOk) Message(stringResource(R.string.sensor_no_camera))
+            if (s?.sensorOk != true) Message(stringResource(whyNoImage(state.linked, state.problem)))
             else MainCard {
                 // Two lines that must be told apart, neither of them in a color of danger.
                 val left = MaterialTheme.colorScheme.primary
@@ -182,7 +181,6 @@ fun LiveDataScreen(state: LiveDataState, onBack: () -> Unit, contentPadding: Pad
                         Series(stringResource(R.string.side_left), left, state.samples.map { it.atMs to it.peakLeftC }),
                         Series(stringResource(R.string.side_right), right, state.samples.map { it.atMs to it.peakRightC }),
                     ),
-                    nowMs = state.nowMs,
                     guides = listOf(s.triggerC to ext.caution.line, s.warningC to ext.warning.line, s.criticalC to ext.critical.line),
                     unit = "°", modifier = Modifier.padding(start = 22.dp, end = 22.dp, bottom = 18.dp),
                 )
@@ -232,12 +230,11 @@ private fun patternName(pattern: Int) = when (pattern) {
 
 // ---------------------------------------------------------------- Hardware check
 
-/** Runs the glove's own check of every part. The parts are drawn as the results come in. [motors]: the ones switched on (Motor masks). */
+/** Runs the glove's own check of every part. The parts are drawn as the results come in. */
 @Composable
 fun HardwareCheckScreen(
     state: HardwareCheckState,
     connected: Boolean,
-    motors: Int,
     onStart: () -> Unit,
     onTestMotor: (Motor) -> Unit,
     onBack: () -> Unit,
@@ -247,7 +244,7 @@ fun HardwareCheckScreen(
     top = { BackLine(stringResource(R.string.hardware_check), onBack) },
     main = {
         MainCard {
-            GloveDrawing({ part -> CHECKS.firstOrNull { it.part == part }?.let { look(state.results[it.item]) } ?: PartLook.FINE }, null, Motor.fitted(motors), Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
+            GloveDrawing({ part -> CHECKS.firstOrNull { it.part == part }?.let { look(state.results[it.item]) } ?: PartLook.FINE }, null, Motor.ALL, Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
             Text(
                 when {
                     state.stopped -> stringResource(R.string.check_stopped)
@@ -262,7 +259,7 @@ fun HardwareCheckScreen(
     },
     more = {
         if (state.results.isNotEmpty() || state.running) InfoCard { for (check in CHECKS) CheckRow(check, state.results[check.item], state.running) }
-        MotorTestCard(state.motor, Motor.isFour(motors), connected && !state.running, onTestMotor)
+        MotorTestCard(state.motor, connected && !state.running, onTestMotor)
     },
 )
 
@@ -283,10 +280,7 @@ private fun CheckRow(check: Check, r: GloveProtocol.TestResult?, running: Boolea
             GloveProtocol.VERDICT_LOOK -> Icon(Signs.eyeOpen, null)
         }
     }
-    Column(Modifier.weight(1f)) {
-        Text(stringResource(check.name), style = MaterialTheme.typography.titleSmall)
-        if (!r?.text.isNullOrEmpty()) Text(r.text, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
-    }
+    TitleAndText(stringResource(check.name), r?.text?.ifEmpty { null })
     Text(
         stringResource(when (r?.verdict) {
             GloveProtocol.VERDICT_PASS -> R.string.check_pass
@@ -300,15 +294,12 @@ private fun CheckRow(check: Check, r: GloveProtocol.TestResult?, running: Boolea
 
 /** One button per motor, laid out like the hand. The numbers are the ones on the wiring. */
 @Composable
-private fun MotorTestCard(test: MotorTest, four: Boolean, enabled: Boolean, onTest: (Motor) -> Unit) = InfoCard {
+private fun MotorTestCard(test: MotorTest, enabled: Boolean, onTest: (Motor) -> Unit) = InfoCard {
     InfoRow {
         Column(Modifier.weight(1f).padding(vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.motor_test), style = MaterialTheme.typography.titleSmall)
-            for ((label, motors) in if (four) FOUR_ROWS else SIX_ROWS) {
-                if (label != null) Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (m in motors) if (m == null) Spacer(Modifier.weight(1f)) else MotorButton(m, four, test.busy && test.motor == m, enabled, Modifier.weight(1f)) { onTest(m) }
-                }
+            for (row in MOTOR_ROWS) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (m in row) if (m == null) Spacer(Modifier.weight(1f)) else MotorButton(m, test.busy && test.motor == m, enabled, Modifier.weight(1f)) { onTest(m) }
             }
             val name = test.motor?.let { stringResource(R.string.motor_number, it.bit + 1) }.orEmpty()
             Text(
@@ -325,12 +316,11 @@ private fun MotorTestCard(test: MotorTest, four: Boolean, enabled: Boolean, onTe
     }
 }
 
-private val SIX_ROWS = listOf(R.string.fingertips to Motor.FINGERS, R.string.wrist to Motor.WRIST)
 /** Null: no motor there. */
-private val FOUR_ROWS = listOf(null to listOf(null, Motor.FINGER_MIDDLE, null), null to listOf(Motor.FINGER_LEFT, null, Motor.FINGER_RIGHT), null to listOf(null, Motor.WRIST_MIDDLE, null))
+private val MOTOR_ROWS = listOf(listOf(null, Motor.FRONT, null), listOf(Motor.LEFT, null, Motor.RIGHT), listOf(null, Motor.BACK, null))
 
 @Composable
-private fun MotorButton(motor: Motor, four: Boolean, on: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun MotorButton(motor: Motor, on: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Column(
         modifier.graphicsLayer { alpha = if (enabled) 1f else 0.6f }.clip(Round.press).background(if (on) c.primary else c.surfaceContainer)
@@ -338,7 +328,7 @@ private fun MotorButton(motor: Motor, four: Boolean, on: Boolean, enabled: Boole
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         val ink = if (on) c.onPrimary else c.onSurface
-        Text(stringResource(placeName(motor, four)), style = MaterialTheme.typography.labelLarge, color = ink)
+        Text(stringResource(motor.labelRes), style = MaterialTheme.typography.labelLarge, color = ink)
         Text(stringResource(R.string.motor_number, motor.bit + 1), style = MaterialTheme.typography.labelSmall, color = ink)
     }
 }
@@ -356,6 +346,9 @@ private val CHECKS = listOf(
 
 private data class Series(val label: String, val color: Color, val points: List<Pair<Long, Float>>)
 
+/** Goes on between two readings, so that the chart scrolls evenly. */
+private val CLOCK = flow { while (true) { emit(SystemClock.elapsedRealtime()); delay(100) } }
+
 /**
  * Scrolling line chart of the last [LiveDataViewModel.WINDOW_MS]: newest on the right.
  * [guides] are dashed horizontal lines (alert levels); they widen the range only when close to the data.
@@ -364,7 +357,6 @@ private data class Series(val label: String, val color: Color, val points: List<
 private fun LiveLineChart(
     title: String,
     series: List<Series>,
-    nowMs: Long,
     unit: String,
     guides: List<Pair<Float, Color>>,
     modifier: Modifier = Modifier,
@@ -383,6 +375,8 @@ private fun LiveLineChart(
         floor(bottom / 10f) * 10f to ceil(top / 10f) * 10f
     }
     val span = (hi - lo).coerceAtLeast(1f)
+    // Read only while drawing: a tick draws the chart again, and nothing else.
+    val nowMs by CLOCK.collectAsStateWithLifecycle(SystemClock.elapsedRealtime())
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -417,7 +411,7 @@ private fun LiveLineChart(
                 if (s.points.size < 2) return@forEach
                 val path = Path()
                 s.points.forEachIndexed { i, (t, v) ->
-                    val p = Offset(x(t).coerceAtLeast(axisW), y(v.coerceIn(lo, hi)))
+                    val p = Offset(x(t).coerceIn(axisW, size.width), y(v.coerceIn(lo, hi)))
                     if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
                 }
                 drawPath(path, s.color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))

@@ -178,11 +178,12 @@ private fun Functions(g: GloveState, onSwitch: (GloveFunction, Boolean) -> Unit)
     }
 
 /** Why a function that is switched on does nothing now. */
-private fun held(f: GloveFunction, g: GloveState): Int? {
+fun held(f: GloveFunction, g: GloveState): Int? {
     val faults = faultsOf(g)
+    if (Fault.TESTING in faults) return R.string.switch_paused
     val s = g.status
     return when (f) {
-        GloveFunction.TEMPERATURE -> R.string.switch_paused.takeIf { Fault.NO_THERMAL in faults || Fault.THERMAL_OFF in faults }
+        GloveFunction.TEMPERATURE -> R.string.switch_paused.takeIf { Fault.NO_THERMAL in faults }
         GloveFunction.GRASP -> R.string.switch_paused.takeIf { s?.distanceOk == false }
         GloveFunction.SHARP -> when {
             g.sharpProblem != null || g.sharp?.state == SharpState.LOW_BATTERY || s?.distanceOk == false -> R.string.switch_paused

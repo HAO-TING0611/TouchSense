@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import edu.saihs.touchsense.R
+import edu.saihs.touchsense.link.GloveStatus
 import edu.saihs.touchsense.link.LinkProblem
 import edu.saihs.touchsense.model.DeviceStatus
 import edu.saihs.touchsense.model.Direction
@@ -24,7 +25,6 @@ import edu.saihs.touchsense.ui.components.Number
 import edu.saihs.touchsense.ui.components.TwoNumbers
 import edu.saihs.touchsense.ui.theme.AppTheme
 import edu.saihs.touchsense.ui.theme.ToneColors
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -35,7 +35,7 @@ private const val HOLD_MS = 900L
 /** The colors of what the glove is warning about now, null while it isn't. */
 @Composable
 fun rememberWarning(g: GloveState, h: Headline): ToneColors? {
-    val now = g.connected && g.status?.vibrating == true
+    val now = g.status?.pattern == GloveStatus.PAT_DANGER
     var held by remember { mutableStateOf(false) }
     var last by remember { mutableStateOf(Severity.CAUTION) }
     LaunchedEffect(now) { if (now) held = true else if (held) { delay(HOLD_MS); held = false } }
@@ -53,7 +53,11 @@ fun Readings(g: GloveState, h: Headline, warning: ToneColors?, modifier: Modifie
         val s = g.status
         val ink = if (warning == null && h.severity != null) AppTheme.extended.severity(h.severity).text else LocalContentColor.current
         val waiting = stringResource(
-            when { !g.connected -> R.string.link_returning; g.problem == LinkProblem.NO_SENSOR_BOARD -> R.string.no_readings; else -> R.string.first_reading },
+            when {
+                !g.connected -> R.string.link_returning
+                g.problem == LinkProblem.NO_SENSOR_BOARD || g.problem == LinkProblem.INCOMPATIBLE -> R.string.no_readings
+                else -> R.string.first_reading
+            },
         )
         val (word, why) = if (s == null) waiting to null else meaning(h, s, g)
         Number(
@@ -97,18 +101,16 @@ private fun meaning(h: Headline, s: DeviceStatus, g: GloveState): Pair<String, S
 // ---------------------------------------------------------------- What the hand feels
 
 /** What the glove does with its motors now; null as long as nobody knows. */
-fun feltNow(g: GloveState, h: Headline): Felt? = g.status?.let { s ->
-    val warm = when { abs(s.peakLeftC - s.peakRightC) < 2 -> Direction.AHEAD; s.peakLeftC > s.peakRightC -> Direction.LEFT; else -> Direction.RIGHT }
-    feltOf(s.pattern, h.severity, g.direction, g.nearestCm, s.nearCm, warm, distanceOnly = s.thermalOff)
+fun feltNow(g: GloveState, h: Headline = headline(g, null)): Felt? = g.status?.let { s ->
+    feltOf(s.pattern, h.severity, g.direction, g.nearestCm, s.nearCm, s.hotSide)
         .let { f -> f.copy(buzz = f.buzz.map { it.copy(motors = Motor.running(it.motors, s.motors)) }) }
 }
 
 /** What the vibration is, and what it means. [motors]: how many are switched on. */
 @Composable
 fun told(f: Felt, g: GloveState, motors: Int): Pair<String, String?> {
-    val four = Motor.isFour(g.status?.motors ?: 0)
     @Composable fun say(word: Int, why: Int?) = stringResource(word) to why?.let { stringResource(it) }
-    val side = when (g.direction) { Direction.LEFT -> R.string.feel_left; Direction.AHEAD -> if (four) R.string.feel_front else R.string.feel_middle; Direction.RIGHT -> R.string.feel_right }
+    val side = when (g.direction) { Direction.LEFT -> R.string.feel_left; Direction.AHEAD -> R.string.feel_front; Direction.RIGHT -> R.string.feel_right }
     return when (f.feel) {
         Feel.STILL -> say(R.string.feel_still, when {
             g.functions?.isEmpty() == true -> R.string.feel_still_off
@@ -117,15 +119,14 @@ fun told(f: Felt, g: GloveState, motors: Int): Pair<String, String?> {
         })
         Feel.GUIDE -> say(side, R.string.feel_closer)
         Feel.GUIDE_UNKNOWN -> say(side, R.string.feel_unknown)
-        Feel.WARMTH -> say(if (four) R.string.feel_warmth_four else R.string.feel_warmth, R.string.feel_warmth_why)
-        Feel.DANGER -> (if (motors == 6) stringResource(R.string.feel_all) else stringResource(R.string.feel_some, motors)) to stringResource(codeOf(f.danger))
-        Feel.TOO_CLOSE -> say(if (four) R.string.feel_wrist_four else R.string.feel_wrist, R.string.feel_too_close)
-        Feel.CLEARED -> say(R.string.feel_cleared, if (four) R.string.feel_cleared_why_four else R.string.feel_cleared_why)
+        Feel.WARMTH -> say(R.string.feel_warmth, R.string.feel_warmth_why)
+        Feel.DANGER -> (if (motors == Motor.entries.size) stringResource(R.string.feel_all) else stringResource(R.string.feel_some, motors)) to stringResource(codeOf(f.danger))
+        Feel.CLEARED -> say(R.string.feel_cleared, R.string.feel_cleared_why)
         Feel.SWITCHED -> say(R.string.feel_switched, R.string.feel_switched_why)
-        Feel.NO_RECOGNITION -> say(R.string.feel_no_recognition, if (four) R.string.feel_no_recognition_why_four else R.string.feel_no_recognition_why)
-        Feel.BATTERY -> say(R.string.feel_battery, if (four) R.string.feel_battery_why_four else R.string.feel_battery_why)
-        Feel.SHUTDOWN -> say(R.string.feel_shutdown, if (four) R.string.feel_shutdown_why_four else R.string.feel_shutdown_why)
-        Feel.FAULT -> say(R.string.feel_fault, if (four) R.string.feel_fault_why_four else R.string.feel_fault_why)
+        Feel.NO_RECOGNITION -> say(R.string.feel_no_recognition, R.string.feel_no_recognition_why)
+        Feel.BATTERY -> say(R.string.feel_battery, R.string.feel_battery_why)
+        Feel.SHUTDOWN -> say(R.string.feel_shutdown, R.string.feel_shutdown_why)
+        Feel.FAULT -> say(R.string.feel_fault, R.string.feel_fault_why)
         Feel.TEST -> say(R.string.feel_test, null)
     }
 }

@@ -1,8 +1,8 @@
 package edu.saihs.touchsense.link
 
+import edu.saihs.touchsense.model.Box
+import edu.saihs.touchsense.model.Detection
 import edu.saihs.touchsense.model.Hazard
-import edu.saihs.touchsense.vision.Box
-import edu.saihs.touchsense.vision.Detection
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

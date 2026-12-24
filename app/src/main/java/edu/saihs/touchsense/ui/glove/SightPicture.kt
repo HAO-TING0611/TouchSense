@@ -62,7 +62,7 @@ fun <P> SightPicture(video: GloveVideo<P>, ratio: Float?, resting: Boolean, dist
     }
 }
 
-/** What was seen a while ago must not look like what is there now. */
+/** What was seen a while ago must not look like what is there now. This does not reach a picture with a surface of its own: that one is made grey by [FusionRenderer.old]. */
 private val OLD = Modifier
     .graphicsLayer { renderEffect = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })).asComposeRenderEffect() }
     .drawWithContent { drawContent(); drawRect(Sight.ground.copy(alpha = 0.45f)) }

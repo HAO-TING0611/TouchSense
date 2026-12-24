@@ -10,18 +10,13 @@ import kotlin.math.sqrt
 /** How far the picture's content moved between two pictures, in pixels, and how sure that is (about 0-1). */
 class Shift(val dx: Double, val dy: Double, val response: Double)
 
-fun interface ShiftEstimator {
-    /** The move since the picture given the last time (content going right = positive dx); null for the first one. */
-    fun next(picture: FloatArray): Shift?
-}
-
 /**
  * Phase correlation, the method of OpenCV's phaseCorrelate: the phase of the cross-power spectrum of two
  * pictures, transformed back, has a peak at their shift; the weighted centre of the 5x5 values around the
  * peak gives it to a fraction of a pixel. The pictures are small (80x60), so a plain discrete Fourier
  * transform over rows and columns does it; a gyroscope would make this unnecessary.
  */
-class PhaseCorrelation(private val w: Int, private val h: Int) : ShiftEstimator {
+class PhaseCorrelation(private val w: Int, private val h: Int) {
     private val window = DoubleArray(w * h).also {
         // Hann window (OpenCV's createHanningWindow, which takes the square root of the product)
         for (y in 0 until h) for (x in 0 until w) {
@@ -35,7 +30,8 @@ class PhaseCorrelation(private val w: Int, private val h: Int) : ShiftEstimator 
     private var lastRe: DoubleArray? = null
     private var lastIm = DoubleArray(0)
 
-    override fun next(picture: FloatArray): Shift? {
+    /** The move since the picture given the last time (content going right = positive dx); null for the first one. */
+    fun next(picture: FloatArray): Shift? {
         val re = DoubleArray(w * h) { picture[it] * window[it] }
         val im = DoubleArray(w * h)
         transform(re, im, forward = true)

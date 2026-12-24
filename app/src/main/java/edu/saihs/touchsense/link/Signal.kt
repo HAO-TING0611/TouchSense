@@ -21,8 +21,8 @@ data class Signal(
     }
 }
 
-/** What was known when the link broke, to tell a weak signal from an empty battery. */
-data class LastLink(val signal: Signal?, val batteryPercent: Int?)
+/** What was known when the link broke. [lowBattery]: the glove was saving power, and then it switches its Wi-Fi off itself. */
+data class LastLink(val signal: Signal?, val lowBattery: Boolean)
 
 /** The strength of the link in the last minutes, and when there was none. Times are milliseconds of any steady clock. */
 class SignalLog {

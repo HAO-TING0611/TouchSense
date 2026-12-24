@@ -21,9 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxDefaults
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,10 +61,10 @@ import edu.saihs.touchsense.ui.components.cardPart
 import edu.saihs.touchsense.ui.components.dayLabel
 import edu.saihs.touchsense.ui.components.groupByDay
 import edu.saihs.touchsense.ui.components.rememberDateTexts
+import edu.saihs.touchsense.ui.components.rememberToday
 import edu.saihs.touchsense.ui.components.severityIcon
 import edu.saihs.touchsense.ui.theme.AppTheme
 import edu.saihs.touchsense.ui.theme.TouchSenseTheme
-import java.time.LocalDate
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -73,11 +74,11 @@ import kotlinx.coroutines.flow.stateIn
 data class AlertsUiState(val sections: List<AlertSection> = emptyList(), val count: Int = 0, val loaded: Boolean = false, val newest: Long? = null)
 
 class AlertsViewModel(private val repo: DeviceRepository) : ViewModel() {
-    val state: StateFlow<AlertsUiState> = repo.alerts
+    val state: StateFlow<AlertsUiState> = repo.history.alerts
         .map { list -> AlertsUiState(groupByDay(list), list.size, loaded = true, newest = list.maxOfOrNull { it.id }) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AlertsUiState())
 
-    fun seen(id: Long) = repo.setAlertSeen(id)
+    fun seen(id: Long) = repo.history.setSeen(id)
 }
 
 /** Every alert, a card for each day. Pills choose one kind; a row is deleted by swiping it to the left. */
@@ -108,8 +109,8 @@ fun AlertsScreen(
             PageName(stringResource(R.string.alerts), large = true)
             if (state.count > 0) TextAction(stringResource(R.string.clear_all), onClearAll)
         }
-        if (state.loaded && all.isEmpty()) {
-            NoAlerts(status, Modifier.verticalScroll(rememberScrollState()).padding(bottom = contentPadding.calculateBottomPadding()))
+        if (all.isEmpty()) {
+            if (state.loaded) NoAlerts(status, Modifier.verticalScroll(rememberScrollState()).padding(bottom = contentPadding.calculateBottomPadding()))
             return@Column
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = MARGIN, end = MARGIN, top = 2.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp)) {
@@ -117,17 +118,18 @@ fun AlertsScreen(
             for (s in KINDS) if (all.any { it.severity == s }) ChoicePill(stringResource(s.labelRes), kind == s, { filter = s.takeIf { it != kind } })
         }
         val words = rememberDateTexts()
+        val today = rememberToday()
         LazyColumn(contentPadding = PaddingValues(start = MARGIN, end = MARGIN, bottom = contentPadding.calculateBottomPadding())) {
             sections.forEach { day ->
                 stickyHeader(key = "day ${day.date}") {
                     Text(
-                        dayLabel(day.date, LocalDate.now(), words),
+                        dayLabel(day.date, today, words),
                         Modifier.fillMaxWidth().background(c.surface).padding(start = 10.dp, top = 12.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall,
                     )
                 }
                 itemsIndexed(day.alerts, key = { _, it -> it.id }) { i, alert ->
                     SwipeToDelete({ onDeleteAlert(alert) }, Modifier.animateItem().cardPart(i == 0, i == day.alerts.lastIndex, c.outlineVariant)) {
-                        AlertRow(alert, { onAlertClick(alert) }, dayKnown = true)
+                        AlertRow(alert, words, today, { onAlertClick(alert) }, dayKnown = true)
                     }
                 }
             }
@@ -141,8 +143,10 @@ private val KINDS = listOf(Severity.CRITICAL, Severity.WARNING, Severity.CAUTION
 @Composable
 private fun SwipeToDelete(onDelete: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val c = MaterialTheme.colorScheme
+    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
     SwipeToDismissBox(
-        state = rememberSwipeToDismissBoxState(),
+        // Not rememberSwipeToDismissBoxState: the list keeps that for a row that has left it, so an alert that Undo brings back would be deleted again.
+        state = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) },
         modifier = modifier,
         enableDismissFromStartToEnd = false,
         onDismiss = { if (it == SwipeToDismissBoxValue.EndToStart) onDelete() },

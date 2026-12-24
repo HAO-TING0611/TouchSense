@@ -1,6 +1,7 @@
 package edu.saihs.touchsense.link
 
-import kotlinx.coroutines.delay
+import edu.saihs.touchsense.model.Direction
+import edu.saihs.touchsense.model.Feature
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -13,11 +14,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.WebSocket
 import okio.ByteString.Companion.toByteString
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.SocketFactory
 
@@ -26,8 +24,6 @@ import javax.net.SocketFactory
  * so the unit tests run it against a real local WebSocket server.
  */
 class GloveLink {
-    private val http = OkHttpClient.Builder().connectTimeout(OPEN_MS, TimeUnit.MILLISECONDS).build()
-
     private val _state = MutableStateFlow(LinkState())
     val state: StateFlow<LinkState> = _state.asStateFlow()
 
@@ -36,7 +32,7 @@ class GloveLink {
     val thermal: StateFlow<Heat?> = _thermal.asStateFlow()
 
     private val _distance = MutableStateFlow<Distance?>(null)
-    /** The newest distance image (up to 15 a second); null when the distance sensor sends nothing. */
+    /** The newest distance image (up to 15 a second); null when there is none. The glove sends them only while something collects this. */
     val distance: StateFlow<Distance?> = _distance.asStateFlow()
 
     private val signals = SignalLog()
@@ -85,41 +81,38 @@ class GloveLink {
 
     // Only used while a session handles its messages one by one.
     private var askedAt = 0L
+    private var askedStreams = 0
     private var thermalAt = 0L
     private var distanceAt = 0L
     private var distanceFilter = DistanceFilter()
+    /** The distance that came with the last temperature warning, and when. While no page shows the distances there is no other. */
+    private var alertMm: Int? = null
+    private var alertAt = 0L
+    /** The glove warns of the higher heat level, so the app's own critical level may be next. That entry needs a distance, too. */
+    private var veryHot = false
 
     /** Stays connected, retrying every second, until the calling coroutine is cancelled. */
     suspend fun run(host: String, port: Int = CONTROL_PORT, sockets: SocketFactory? = null) {
-        val client = if (sockets == null) http else http.newBuilder().socketFactory(sockets).build()
-        val request = Request.Builder().url("ws://$host:$port/").build()
-        while (true) {
-            try {
-                // The camera board sends 5 heartbeats a second, so silence means the link is dead.
-                client.session(request, newestOnly = false, onOpen = ::onOpen) { bytes, _ -> onMessage(bytes.toByteArray()) }
-            } finally {
-                onClosed()
-            }
-            delay(RETRY_MS)
-        }
+        // The camera board sends 5 heartbeats a second, so silence means the link is dead.
+        stayConnected(host, port, sockets, newestOnly = false, ::onOpen, ::onClosed) { bytes, _ -> onMessage(bytes.toByteArray()) }
     }
 
     private fun onOpen(ws: WebSocket) {
         socket = ws
         askedAt = nowMs() - ASK_MS
         thermalAt = nowMs()
-        distanceFilter = DistanceFilter()
     }
 
     private fun onClosed() {
         socket = null
         if (_state.value.open) {
-            _last.value = LastLink(_signal.value, _state.value.glove?.batteryPercent)
+            _last.value = LastLink(_signal.value, lowBattery = _state.value.cameraOff)
             signals.lost(nowMs())
         }
         _signal.value = null
         _state.value = LinkState()
         clearImages()
+        veryHot = false
         _wantedFeatures.value = null
         _reports.tryEmit(Report.Closed)
     }
@@ -138,17 +131,31 @@ class GloveLink {
                     GloveProtocol.parseHeartbeat(m.payload)?.let(::onHeartbeat)
                 }
             }
-            GloveProtocol.THERMAL_FRAME -> GloveProtocol.parseThermal(m.payload)?.let { heat ->
-                thermalAt = nowMs()
-                _thermal.value = heat
-                _reports.tryEmit(Report.Frame(heat))
+            GloveProtocol.THERMAL_FRAME -> {
+                // The distance of the warning is only for when no images come. Images that show nothing near are an answer, too.
+                val seen = _distance.value
+                val mm = if (seen != null) seen.nearestMm else alertMm.takeIf { nowMs() - alertAt <= DISTANCE_LATE_MS }
+                GloveProtocol.parseThermal(m.payload, was = _thermal.value?.hotSide ?: Direction.AHEAD, mm)?.let { heat ->
+                    thermalAt = nowMs()
+                    _thermal.value = heat
+                    _reports.tryEmit(Report.Frame(heat))
+                }
             }
-            GloveProtocol.TOF_FRAME -> GloveProtocol.parseDistance(m.payload)?.let {
+            GloveProtocol.TOF_FRAME -> GloveProtocol.parseDistance(m.payload)?.let { zones ->
                 distanceAt = nowMs()
-                _distance.value = distanceFilter.next(it)
+                // After a pause, what was there before it must not get into the result. The first image counts twice, so
+                // that there is a median at once, as in Glove::onTof: an object in front must not read as "nothing is near".
+                if (_distance.value == null) distanceFilter = DistanceFilter().apply { next(zones) }
+                _distance.value = distanceFilter.next(zones)
             }
             GloveProtocol.EVENT -> {
-                GloveProtocol.parseTempAlert(m.payload)?.let { _reports.tryEmit(Report.Alert(it)) }
+                GloveProtocol.parseTempAlert(m.payload)?.let {
+                    // A distance sensor that has stopped still gives its last value.
+                    alertMm = it.distanceMm.takeIf { _state.value.glove?.has(GloveStatus.ERR_TOF) != true }
+                    alertAt = nowMs()
+                    if (it.level == GloveProtocol.TempLevel.VERY_HOT) veryHot = it.on
+                    _reports.tryEmit(Report.Alert(it))
+                }
                 GloveProtocol.parseSharpAlert(m.payload)?.let { _reports.tryEmit(Report.Sharp(it)) }
             }
             GloveProtocol.PARAM_VALUE -> GloveProtocol.parseParam(m.payload)?.let { p ->
@@ -171,7 +178,10 @@ class GloveLink {
         _signal.value = signals.heard(board.rssiDbm, nowMs())
         // Without the sensor board the last status is out of date: don't keep showing it.
         _state.update { it.copy(open = true, camera = board, glove = it.glove.takeIf { board.sensorBoardAlive }) }
-        if (!board.sensorBoardAlive) clearImages()
+        if (!board.sensorBoardAlive) {
+            clearImages()
+            thermalAt = nowMs()     // once it is back, its thermal camera gets the same time as after connecting
+        }
     }
 
     private fun clearImages() {
@@ -180,13 +190,17 @@ class GloveLink {
     }
 
     /**
-     * After connecting, asks for the images and the settings. The glove forgets the image request
-     * when the link drops, and messages can get lost, so this repeats until its status shows both arrived.
+     * Asks for the images and the settings. The glove forgets the image request when the link drops, and messages can
+     * get lost, so this repeats until its status shows both arrived. The distances are only for the screen and
+     * for the side of something [veryHot]: otherwise they would keep both radios busy for nothing. The thermal images also
+     * make the alert history.
      */
     private fun askForMissing(status: GloveStatus) {
-        if (nowMs() - askedAt < ASK_MS) return
+        val streams = if (veryHot || _distance.subscriptionCount.value > 0) GloveStatus.STREAM_THERMAL or GloveStatus.STREAM_TOF else GloveStatus.STREAM_THERMAL
+        if (streams == askedStreams && nowMs() - askedAt < ASK_MS) return
+        askedStreams = streams
         askedAt = nowMs()
-        if (status.streams and STREAMS != STREAMS) send(GloveProtocol.STREAM_CTRL, byteArrayOf(STREAMS.toByte()))
+        if (status.streams != streams) send(GloveProtocol.STREAM_CTRL, byteArrayOf(streams.toByte()))
         val known = _state.value.params
         if (known.isEmpty()) send(GloveProtocol.PARAM_GET, byteArrayOf(GloveProtocol.P_ALL.toByte()))
         else NEEDED_PARAMS.filter { it !in known }.forEach { send(GloveProtocol.PARAM_GET, byteArrayOf(it.toByte())) }
@@ -226,7 +240,8 @@ class GloveLink {
             var sent = true
             val reply = withTimeoutOrNull(PARAM_WAIT_MS) {
                 paramReplies.onSubscription { sent = send(GloveProtocol.PARAM_SET, GloveProtocol.paramSet(id, value)) }
-                    .first { !sent || it.id == id }
+                    // On a weak link the answer to an earlier change of the same setting may come only now.
+                    .first { !sent || it.id == id && (it.result != GloveProtocol.RES_OK || it.value == value) }
             }
             if (!sent) return false
             if (reply != null) return reply.accepted
@@ -242,7 +257,7 @@ class GloveLink {
         return reply != null && reply.verdict != GloveProtocol.VERDICT_REJECTED
     }
 
-    /** The results arrive in [testReplies]. False when not connected. */
+    /** The results arrive in [testReplies]. False when not connected. The third byte is 0: motors buzz with the strength that is set. */
     fun startTest(item: Int, arg: Int = 0, ms: Int = 0): Boolean =
         !_state.value.incompatible && send(GloveProtocol.TEST_RUN, byteArrayOf(item.toByte(), arg.toByte(), 0, 0, ms.toByte(), (ms shr 8).toByte()))
 
@@ -257,17 +272,14 @@ class GloveLink {
 
     companion object {
         const val CONTROL_PORT = 81
-        private const val OPEN_MS = 5_000L
-        private const val RETRY_MS = 1_000L
         private const val MODE_WAIT_MS = 500L
         private const val MODE_TRIES = 3
         private const val PARAM_WAIT_MS = 300L
         private const val PARAM_TRIES = 5
         private const val TEST_WAIT_MS = 1_500L
         private const val ASK_MS = 500L
-        private const val THERMAL_LATE_MS = 2_000L
+        const val THERMAL_LATE_MS = 2_000L
         private const val DISTANCE_LATE_MS = 1_000L
-        private const val STREAMS = GloveStatus.STREAM_THERMAL or GloveStatus.STREAM_TOF
         /** The settings the app shows; nothing is shown before all of them are known. */
         val NEEDED_PARAMS = listOf(
             GloveProtocol.P_HOT_WARN, GloveProtocol.P_HOT_STRONG, GloveProtocol.P_COLD, GloveProtocol.P_NEAR,

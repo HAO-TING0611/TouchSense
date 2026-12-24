@@ -1,5 +1,6 @@
 package edu.saihs.touchsense.link
 
+import edu.saihs.touchsense.data.AlertEntity
 import edu.saihs.touchsense.model.Hazard
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.Side
@@ -19,7 +20,7 @@ class AlertTrackerTest {
 
     private fun alert(strong: Boolean, on: Boolean, temp: Int = 0) = tracker.onAlert(GloveProtocol.TempAlert(if (strong) GloveProtocol.TempLevel.VERY_HOT else GloveProtocol.TempLevel.HOT, on, temp))
     private fun coldAlert(on: Boolean, temp: Int) = tracker.onAlert(GloveProtocol.TempAlert(GloveProtocol.TempLevel.COLD, on, temp))
-    private fun frames(heat: Heat) = tracker.onFrame(heat, 5000, 9000, 500)
+    private fun frames(heat: Heat) = tracker.onFrame(heat, 9000)
     private fun frame(heat: Heat) = frames(heat).also { assertTrue(it.size <= 1) }.firstOrNull()
 
     @Test
@@ -42,6 +43,12 @@ class AlertTrackerTest {
     }
 
     @Test
+    fun criticalStaysAboveTheGlovesOwnLevels() {
+        assertEquals(9000, criticalLevel(90f, 6000))
+        assertEquals("another phone has raised the warning", 9600, criticalLevel(90f, 9500))
+    }
+
+    @Test
     fun hotObjectWithoutAnAlertIsNotRecorded() = assertNull(frame(heat(left = 9500)))
 
     @Test
@@ -54,7 +61,7 @@ class AlertTrackerTest {
         assertNull(frame(heat(left = 5300)))
         alert(strong = true, on = true, temp = 6100)      // the glove starts the new one before it ends the old one
         alert(strong = false, on = false)
-        assertEquals(Severity.WARNING, frame(heat(left = 6200, right = 5500))!!.also { assertEquals(Side.BOTH, it.side) }.severity)
+        assertEquals(Severity.WARNING, frame(heat(left = 6200, right = 5500))!!.also { assertEquals("where the hottest spot is", Side.LEFT, it.side) }.severity)
         assertEquals(Severity.CRITICAL, frame(heat(right = 9100))!!.also { assertEquals(Side.RIGHT, it.side) }.severity)
         alert(strong = false, on = true, temp = 5800)     // cooling down
         alert(strong = true, on = false)
@@ -91,6 +98,27 @@ class AlertTrackerTest {
         coldAlert(on = false, temp = 900)
         coldAlert(on = true, temp = 500)
         assertEquals(Side.LEFT, frame(heat(left = 450))!!.side)
+    }
+
+    /** The camera sits 36 mm beside the middle of the hand: 10 cm in front of the hand is in the right half of its picture. */
+    @Test
+    fun aSmallThingStraightAheadIsNotOnTheRight() {
+        for (celsius in listOf(5500, 400)) {
+            fun side(column: Int, mm: Int): Side {
+                if (celsius > 2500) alert(strong = false, on = true, temp = celsius) else coldAlert(on = true, temp = celsius)
+                val frame = ShortArray(Heat.PIXELS) { i -> (if (i / 32 in 10..12 && i % 32 in column - 1..column + 1) celsius else 2500).toShort() }
+                return frame(Heat(frame, distanceMm = mm))!!.side.also { tracker.clear() }
+            }
+            assertEquals(Side.AHEAD, side(22, 100))
+            assertEquals(Side.AHEAD, side(18, 300))
+            assertEquals(Side.LEFT, side(10, 300))
+            assertEquals(Side.RIGHT, side(24, 300))
+        }
+    }
+
+    @Test
+    fun theHistoryKeepsTheSide() {
+        for (side in Side.entries) assertEquals(side, AlertEntity(severity = 0, side = side.bits, maxTempCenti = 0, timestampMillis = 0).toAlert().side)
     }
 
     @Test

@@ -3,9 +3,11 @@ package edu.saihs.touchsense.scene
 import edu.saihs.touchsense.fusion.FusionCalib
 import edu.saihs.touchsense.fusion.FusionFrame
 import edu.saihs.touchsense.fusion.Geometry
+import edu.saihs.touchsense.link.GloveProtocol
+import edu.saihs.touchsense.model.Box
+import edu.saihs.touchsense.model.HeatLevels
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.Thing
-import edu.saihs.touchsense.vision.Box
 import edu.saihs.touchsense.vision.Recognized
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -45,9 +47,9 @@ class SceneFinder(private val calib: FusionCalib) {
             // Felt, but nothing on the picture to color: only its place is marked.
             if (i < 0 || spot.distance(heat[i].box) > SAME_PLACE) heat += HeatMark(spot.severity, spot.peakC, around(spot.x, spot.y), FloatArray(0))
             // Upsampling averages: the mark gets the reading itself, the number the glove and the home page use.
-            else if (if (cold) spot.peakC < heat[i].peakC else spot.peakC > heat[i].peakC) heat[i] = heat[i].let { HeatMark(spot.severity, spot.peakC, it.box, it.outline) }
+            else if (extreme(spot.severity, spot.peakC) > extreme(heat[i].severity, heat[i].peakC)) heat[i] = heat[i].let { HeatMark(spot.severity, spot.peakC, it.box, it.outline) }
         }
-        val outside = spots.filter { !it.inside }.maxWithOrNull(compareBy({ it.severity.rank }, { it.peakC }))?.let {
+        val outside = spots.firstOrNull { !it.inside }?.let {
             val k = 0.5f / max(0.01f, max(abs(it.x - 0.5f), abs(it.y - 0.5f)))
             Outside(it.severity, it.peakC, 0.5f + (it.x - 0.5f) * k, 0.5f + (it.y - 0.5f) * k)
         }
@@ -71,16 +73,19 @@ class SceneFinder(private val calib: FusionCalib) {
             target = on.copy(heat = one, hazard = edge?.hazard)
             if (edge != null) sharp = sharp - edge
         }
-        heat.sortWith(compareByDescending<HeatMark> { it.severity.rank }.thenByDescending { if (it.severity == Severity.COLD) -it.peakC else it.peakC })
+        heat.sortWith(compareByDescending<HeatMark> { it.severity.rank }.thenByDescending { extreme(it.severity, it.peakC) })
         return MarkedScene(Scene(target, heat, sharp, outside), map)
     }
 
     /** Two marks as one, with the more dangerous temperature. */
     private fun join(a: HeatMark, b: HeatMark): HeatMark {
-        val worse = if (if (a.severity == Severity.COLD) b.peakC < a.peakC else b.peakC > a.peakC) b else a
+        val worse = if (extreme(b.severity, b.peakC) > extreme(a.severity, a.peakC)) b else a
         val box = Box(min(a.box.left, b.box.left), min(a.box.top, b.box.top), max(a.box.right, b.box.right), max(a.box.bottom, b.box.bottom))
         return HeatMark(worse.severity, worse.peakC, box, a.outline + b.outline)
     }
+
+    /** The higher, the more dangerous; only for comparing heat with heat, or cold with cold. */
+    private fun extreme(s: Severity, c: Float) = if (s == Severity.COLD) -c else c
 
     // ---- What the hand may be reaching for
 
@@ -125,6 +130,7 @@ class SceneFinder(private val calib: FusionCalib) {
         fun distance(b: Box) = hypot(max(0f, max(b.left - x, x - b.right)), max(0f, max(b.top - y, y - b.bottom)))
     }
 
+    /** The most dangerous first. */
     private fun spots(c: FloatArray, l: HeatLevels, depths: Depths, target: Target?): List<Spot> {
         val w = FusionCalib.THERMAL_W
         val z = (target?.distanceMm ?: depths.nearestMm ?: FAR_MM).toDouble()       // the parallax matters most for what is near
@@ -167,7 +173,7 @@ class SceneFinder(private val calib: FusionCalib) {
             }
             out += Spot(l.of(c[peak])!!, c[peak], (x / sum).toFloat(), (y / sum).toFloat(), inside.isNotEmpty())
         }
-        return out.sortedWith(compareBy<Spot>({ it.severity.rank }, { it.peakC }).reversed())
+        return out.sortedWith(compareByDescending<Spot> { it.severity.rank }.thenByDescending { extreme(it.severity, it.peakC) })
     }
 
     /** Where the middle of a thermal pixel lies on the picture, for something [z] mm away. */
@@ -212,8 +218,8 @@ class SceneFinder(private val calib: FusionCalib) {
     }
 
     companion object {
-        /** The glove guides the hand to objects up to this far away (GloveProtocol.NEAR_MAX_CM). */
-        const val REACH_MM = 800
+        /** The glove guides the hand to objects up to this far away. */
+        const val REACH_MM = GloveProtocol.NEAR_MAX_CM * 10
         /** From this confidence on the recognition's name is shown; below it is just "an object" (tools/pc_vision/README.md). */
         const val NAME_FROM = 0.5f
         /** How well a recognised box has to fit the nearest surface to be the same object. */

@@ -12,12 +12,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +29,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,12 +52,12 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import edu.saihs.touchsense.AppContainer
 import edu.saihs.touchsense.R
 import edu.saihs.touchsense.TouchSenseApp
 import edu.saihs.touchsense.link.ConnectionState
 import edu.saihs.touchsense.link.DeviceRepository
 import edu.saihs.touchsense.link.TouchSenseService
-import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.ui.alerts.AlertsScreen
 import edu.saihs.touchsense.ui.alerts.AlertsViewModel
 import edu.saihs.touchsense.ui.components.BAR_SIZE
@@ -74,21 +75,21 @@ import edu.saihs.touchsense.ui.developer.SensorViewModel
 import edu.saihs.touchsense.ui.developer.SensorViewScreen
 import edu.saihs.touchsense.ui.device.AlertLevelsScreen
 import edu.saihs.touchsense.ui.device.DeviceScreen
-import edu.saihs.touchsense.ui.device.GlovePageViewModel
 import edu.saihs.touchsense.ui.glove.GloveScreen
 import edu.saihs.touchsense.ui.glove.GloveViewModel
-import edu.saihs.touchsense.ui.glove.LiveFusion
-import edu.saihs.touchsense.ui.glove.loadFusionCalibration
 import edu.saihs.touchsense.ui.home.HomeScreen
 import edu.saihs.touchsense.ui.home.HomeViewModel
 import edu.saihs.touchsense.ui.settings.DeveloperSheet
 import edu.saihs.touchsense.ui.settings.DeviceViewModel
 import edu.saihs.touchsense.ui.settings.GraspSheet
 import edu.saihs.touchsense.ui.settings.LanguageSheet
+import edu.saihs.touchsense.ui.settings.LocalSnackbar
 import edu.saihs.touchsense.ui.settings.SettingsSheet
 import edu.saihs.touchsense.ui.settings.VibrationSheet
 import edu.saihs.touchsense.ui.settings.WifiSheet
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.serialization.Serializable
 
 @Serializable data object ConnectRoute : NavKey
@@ -105,8 +106,10 @@ import kotlinx.serialization.Serializable
 @Serializable data object HardwareCheckRoute : NavKey
 
 @Composable
-private fun repository(): DeviceRepository =
-    (LocalContext.current.applicationContext as TouchSenseApp).container.repository
+private fun container(): AppContainer = (LocalContext.current.applicationContext as TouchSenseApp).container
+
+@Composable
+private fun repository(): DeviceRepository = container().repository
 
 @Composable
 private inline fun <reified VM : androidx.lifecycle.ViewModel> repoViewModel(
@@ -123,12 +126,10 @@ fun AppNavigation() {
     val device by deviceVm.device.collectAsStateWithLifecycle()
     val connection by deviceVm.connection.collectAsStateWithLifecycle()
     val status by deviceVm.status.collectAsStateWithLifecycle()
-    val motors by deviceVm.motors.collectAsStateWithLifecycle()
-    val userDisconnected by deviceVm.userDisconnected.collectAsStateWithLifecycle()
     val online = connection == ConnectionState.Connected
 
     val backStack = rememberNavBackStack(if (device == null) ConnectRoute else HomeRoute)
-    var sheet by remember { mutableStateOf<SettingsSheet?>(null) }
+    var sheet by rememberSaveable { mutableStateOf<SettingsSheet?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
     // Choosing / forgetting a device swaps the whole flow.
@@ -139,51 +140,19 @@ fun AppNavigation() {
             backStack.add(root)
         }
         if (device != null) TouchSenseService.startIfReady(context)
-        else sheet = null
     }
-    // Background service follows the user's Connect / Disconnect choice.
-    LaunchedEffect(userDisconnected) { if (!userDisconnected) TouchSenseService.startIfReady(context) }
     val resources = LocalResources.current
-    LaunchedEffect(Unit) { deviceVm.messages.collect { snackbar.showSnackbar(resources.getString(it)) } }
-    LaunchedEffect(Unit) {
-        deviceVm.undoable.collect { u ->
-            val r = snackbar.showSnackbar(resources.getString(u.message), actionLabel = resources.getString(R.string.undo), duration = SnackbarDuration.Short)
-            if (r == SnackbarResult.ActionPerformed) u.undo()
-        }
-    }
-    var confirmClearAll by remember { mutableStateOf(false) }
-    if (confirmClearAll) {
-        AlertDialog(
-            onDismissRequest = { confirmClearAll = false },
-            title = { Text(stringResource(R.string.clear_all_title)) },
-            text = { Text(stringResource(R.string.clear_all_body)) },
-            confirmButton = {
-                TextButton(onClick = { confirmClearAll = false; deviceVm.clearHistory() }) { Text(stringResource(R.string.clear_all)) }
-            },
-            dismissButton = { TextButton(onClick = { confirmClearAll = false }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
+    LaunchedEffect(Unit) { deviceVm.messages.collectLatest { snackbar.showSnackbar(resources.getString(it)) } }
+    LaunchedEffect(Unit) { snackbar.offerUndo(deviceVm.undoable, resources::getString) }
+    var confirmClearAll by rememberSaveable { mutableStateOf(false) }
+    if (confirmClearAll) ClearAllDialog(deviceVm::clearHistory, onDismiss = { confirmClearAll = false })
 
     fun open(route: NavKey) {
         sheet = null
         if (backStack.lastOrNull() != route) backStack.add(route)
     }
-    // Tabs: Home is always the root, so Back from Alerts / Device returns Home.
-    fun selectTab(tab: MainTab, pulledUp: Boolean = false) {
-        sheet = null
-        while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-        when (tab) {
-            MainTab.HOME -> Unit
-            MainTab.ALERTS -> backStack.add(AlertsRoute(pulledUp))
-            MainTab.DEVICE -> backStack.add(DeviceRoute)
-        }
-    }
-    val currentTab = when (backStack.lastOrNull()) {
-        HomeRoute -> MainTab.HOME
-        is AlertsRoute -> MainTab.ALERTS
-        DeviceRoute -> MainTab.DEVICE
-        else -> null
-    }
+    val back: () -> Unit = { backStack.back() }
+    val currentTab = tabOf(backStack.lastOrNull())
 
     // The alerts on Home stay spread out while one of them is open, and are folded again once another tab has covered them.
     var alertsSpread by rememberSaveable { mutableStateOf(false) }
@@ -198,18 +167,18 @@ fun AppNavigation() {
     val wide = isWide()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val lift = navBottom + BAR_GAP
-    val back: () -> Unit = { backStack.removeLastOrNull() }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (currentTab != null && !wide) lift + BAR_SIZE else navBottom)) },
+        // An open sheet covers this place and shows the messages itself.
+        snackbarHost = { if (sheet == null) SnackbarHost(snackbar, Modifier.padding(bottom = if (currentTab != null && !wide) lift + BAR_SIZE else navBottom)) },
     ) { padding ->
-      Box(Modifier.fillMaxSize().padding(padding).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
+      Box(Modifier.fillMaxSize().padding(padding).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         val tabPadding = if (wide) PaddingValues(start = BAR_GAP + BAR_SIZE, bottom = navBottom + BAR_GAP) else PaddingValues(bottom = lift + BAR_SIZE + BAR_GAP)
         val pagePadding = PaddingValues(bottom = navBottom + BAR_GAP)
         NavDisplay(
             backStack = backStack,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = back,
             transitionSpec = pushTransition(),
             popTransitionSpec = popTransition(),
             predictivePopTransitionSpec = predictivePopTransition(),
@@ -230,7 +199,8 @@ fun AppNavigation() {
                 }
                 entry<HomeRoute> {
                     Page {
-                        val vm = repoViewModel { HomeViewModel(it, LiveFusion(it, loadFusionCalibration(context))) }
+                        val app = container()
+                        val vm = repoViewModel { HomeViewModel(it, app.glove, app.liveFusion) }
                         val state by vm.state.collectAsStateWithLifecycle()
                         val video by vm.video.collectAsStateWithLifecycle()
                         HomeScreen(
@@ -240,9 +210,9 @@ fun AppNavigation() {
                             onShowPicture = vm::showPicture,
                             onSpreadAlerts = { alertsSpread = it },
                             onAlertsSeen = vm::alertsSeen,
-                            onAlertClick = { backStack.add(AlertDetailRoute(it.id)) },
-                            onSeeAllAlerts = { selectTab(MainTab.ALERTS, pulledUp = true) },
-                            onDeviceClick = { selectTab(MainTab.DEVICE) },
+                            onAlertClick = { open(AlertDetailRoute(it.id)) },
+                            onSeeAllAlerts = { backStack.select(MainTab.ALERTS, pulledUp = true) },
+                            onDeviceClick = { backStack.select(MainTab.DEVICE) },
                             onReconnect = vm::reconnect,
                             contentPadding = tabPadding,
                         )
@@ -253,9 +223,10 @@ fun AppNavigation() {
                         val vm = repoViewModel { AlertsViewModel(it) }
                         val state by vm.state.collectAsStateWithLifecycle()
                         AlertsScreen(
-                            state, status.takeIf { connection == ConnectionState.Connected },
+                            // Only the empty page lists the limits; with alerts on it, it must not be drawn again for each reading.
+                            state, if (online && state.count == 0) status else null,
                             onSeen = vm::seen,
-                            onAlertClick = { backStack.add(AlertDetailRoute(it.id)) },
+                            onAlertClick = { open(AlertDetailRoute(it.id)) },
                             onDeleteAlert = { deviceVm.deleteAlert(it.id) },
                             onClearAll = { confirmClearAll = true },
                             contentPadding = tabPadding,
@@ -264,13 +235,12 @@ fun AppNavigation() {
                 }
                 entry<DeviceRoute> {
                     Page {
-                        val vm = repoViewModel { GlovePageViewModel(it) }
-                        val g by vm.state.collectAsStateWithLifecycle()
-                        val signal by vm.signal.collectAsStateWithLifecycle()
+                        val g by container().glove.collectAsStateWithLifecycle()
+                        val signal by deviceVm.signal.collectAsStateWithLifecycle()
                         DeviceScreen(
                             g, signal, device,
                             onConnect = deviceVm::connect,
-                            // Drops the link and clears the chosen device, which swaps back to the device list.
+                            // Drops the link and forgets the glove, which leads back to the setup page.
                             onDisconnect = deviceVm::forget,
                             onOpenLevels = { open(AlertLevelsRoute) },
                             onOpenSheet = { sheet = it },
@@ -278,17 +248,23 @@ fun AppNavigation() {
                         )
                     }
                 }
-                entry<AlertLevelsRoute> { Page { AlertLevelsScreen(connection, status, onSave = deviceVm::setLevels, onBack = back, contentPadding = pagePadding) } }
+                entry<AlertLevelsRoute> {
+                    Page {
+                        val levels by deviceVm.levels.collectAsStateWithLifecycle()
+                        AlertLevelsScreen(levels, status, onChange = deviceVm::setLevels, onBack = back, contentPadding = pagePadding)
+                    }
+                }
                 entry<AlertDetailRoute> { key ->
                     Page {
                         val repo = repository()
-                        val alert by remember(key.alertId) { repo.alert(key.alertId) }.collectAsStateWithLifecycle(null)
-                        AlertDetailScreen(alert, Motor.fitted(motors), back, onDelete = { back(); deviceVm.deleteAlert(key.alertId) }, contentPadding = pagePadding)
+                        val alert by remember(key.alertId) { repo.history.alert(key.alertId) }.collectAsStateWithLifecycle(null)
+                        AlertDetailScreen(alert, back, onDelete = { back(); deviceVm.deleteAlert(key.alertId) }, contentPadding = pagePadding)
                     }
                 }
                 entry<GloveRoute> { key ->
                     Page {
-                        val vm = repoViewModel { GloveViewModel(it, LiveFusion(it, loadFusionCalibration(context))) }
+                        val app = container()
+                        val vm = repoViewModel { GloveViewModel(it, app.glove, app.liveFusion) }
                         GloveScreen(vm, key.details, back, pagePadding)
                     }
                 }
@@ -296,7 +272,7 @@ fun AppNavigation() {
                     Page {
                         val vm = repoViewModel { SensorViewModel(it) }
                         val state by vm.state.collectAsStateWithLifecycle()
-                        SensorViewScreen(state, status, vm::togglePause, back, pagePadding)
+                        SensorViewScreen(state, vm::togglePause, back, pagePadding)
                     }
                 }
                 entry<LiveDataRoute> {
@@ -310,7 +286,7 @@ fun AppNavigation() {
                     Page {
                         val vm = repoViewModel { HardwareCheckViewModel(it) }
                         val state by vm.state.collectAsStateWithLifecycle()
-                        HardwareCheckScreen(state, online, motors, vm::start, vm::testMotor, back, pagePadding)
+                        HardwareCheckScreen(state, online, vm::start, vm::testMotor, back, pagePadding)
                     }
                 }
             },
@@ -322,32 +298,55 @@ fun AppNavigation() {
             exit = fadeOut() + if (wide) slideOutHorizontally { -it } else slideOutVertically { it },
             modifier = if (wide) Modifier.align(Alignment.CenterStart).padding(start = BAR_GAP) else Modifier.align(Alignment.BottomCenter).padding(bottom = lift),
         ) {
-            FloatingBar(currentTab ?: MainTab.HOME, { selectTab(it) })
+            FloatingBar(backStack.tab, { backStack.select(it) })
         }
       }
     }
 
-    val close = { sheet = null }
+    sheet?.let { CompositionLocalProvider(LocalSnackbar provides snackbar) { OpenSheet(it, deviceVm, ::open, onDismiss = { sheet = null }) } }
+}
+
+/** The settings sheet that is open. It reads the glove's state itself, so that a new reading does not run all of [AppNavigation] again. */
+@Composable
+private fun OpenSheet(sheet: SettingsSheet, vm: DeviceViewModel, open: (NavKey) -> Unit, onDismiss: () -> Unit) {
+    val status by vm.status.collectAsStateWithLifecycle()
+    val last by vm.lastStatus.collectAsStateWithLifecycle()
+    val connected = status != null
     when (sheet) {
-        SettingsSheet.VIBRATION -> VibrationSheet(
-            connection, status, motors, deviceVm::setMotor, deviceVm::switchOnWristSides, deviceVm::setStrength, deviceVm::setBuzzer, deviceVm::selfTest,
-            onTestOne = { open(HardwareCheckRoute) }, onDismiss = close,
-        )
-        SettingsSheet.GRASP -> GraspSheet(connection, status, deviceVm::setNearDistance, onDismiss = close)
-        SettingsSheet.WIFI -> {
-            val signal by deviceVm.signal.collectAsStateWithLifecycle()
-            WifiSheet(device, connection, signal, deviceVm::signalTrace, deviceVm::drops, onSelect = deviceVm::select, onDismiss = close)
+        SettingsSheet.VIBRATION -> {
+            VibrationSheet(status ?: last, connected, vm::setMotor, vm::setStrength, vm::setBuzzer, vm::selfTest, onTestOne = { open(HardwareCheckRoute) }, onDismiss)
         }
-        SettingsSheet.LANGUAGE -> LanguageSheet(onDismiss = close)
+        SettingsSheet.GRASP -> GraspSheet(status ?: last, connected, vm::setNearDistance, onDismiss)
+        SettingsSheet.WIFI -> {
+            val connection by vm.connection.collectAsStateWithLifecycle()
+            val device by vm.device.collectAsStateWithLifecycle()
+            val signal by vm.signal.collectAsStateWithLifecycle()
+            WifiSheet(device, connection, signal, vm::signalTrace, vm::drops, onSelect = vm::select, onDismiss)
+        }
+        SettingsSheet.LANGUAGE -> LanguageSheet(onDismiss)
         SettingsSheet.DEVELOPER -> DeveloperSheet(
             onSensorView = { open(SensorViewRoute) },
             onGloveView = { open(GloveRoute(details = true)) },
             onLiveData = { open(LiveDataRoute) },
             onHardwareCheck = { open(HardwareCheckRoute) },
-            onDismiss = close,
+            onDismiss,
         )
-        null -> Unit
     }
+}
+
+@Composable
+private fun ClearAllDialog(onClear: () -> Unit, onDismiss: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.clear_all_title)) },
+    text = { Text(stringResource(R.string.clear_all_body)) },
+    confirmButton = { TextButton(onClick = { onDismiss(); onClear() }) { Text(stringResource(R.string.clear_all)) } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+)
+
+/** Offers Undo for each of the [deletions]. A newer one takes the place of the one before, so that Undo always brings back what was deleted last. */
+internal suspend fun SnackbarHostState.offerUndo(deletions: Flow<DeviceViewModel.Undoable>, text: (Int) -> String) = deletions.collectLatest {
+    val answer = showSnackbar(text(it.message), actionLabel = text(R.string.undo), duration = SnackbarDuration.Short)
+    if (answer == SnackbarResult.ActionPerformed) it.undo()
 }
 
 /** Around the floating bar. */

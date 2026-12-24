@@ -3,6 +3,10 @@ package edu.saihs.touchsense.link
 import edu.saihs.touchsense.model.Hazard
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.Side
+import kotlin.math.roundToInt
+
+/** The app's critical level in °C x100: the user's own, but always above the glove's [warning] level, which another phone may have raised. */
+internal fun criticalLevel(ownC: Float, warning: Int) = maxOf((ownC * 100).roundToInt(), warning + 100)
 
 /**
  * Turns the glove's temperature warnings into entries for the alert history. The glove knows two
@@ -13,7 +17,7 @@ import edu.saihs.touchsense.model.Side
  * Entries are made when a thermal image arrives, so each one has its picture.
  */
 class AlertTracker {
-    /** [temp] is the hottest spot, or the coldest one for [Severity.COLD]. */
+    /** [temp] and [side] are those of the hottest spot, or of the coldest one for [Severity.COLD]. */
     class Found(val severity: Severity, val side: Side, val temp: Int, val heat: Heat)
 
     private var cautionOn = false
@@ -53,32 +57,21 @@ class AlertTracker {
         endIfOver()
     }
 
-    /** The new entries, usually none. The levels are in °C x100. */
-    fun onFrame(heat: Heat, caution: Int, critical: Int, coldLevel: Int): List<Found> =
-        listOfNotNull(hot(heat, caution, critical), cold(heat, coldLevel))
+    /** The new entries, usually none. [critical] is in °C x100. */
+    fun onFrame(heat: Heat, critical: Int): List<Found> = listOfNotNull(hot(heat, critical), cold(heat))
 
-    private fun cold(heat: Heat, level: Int): Found? {
+    private fun cold(heat: Heat): Found? {
         val temp = newCold ?: return null
         newCold = null
-        val side = when {
-            heat.coldLeft <= level && heat.coldRight <= level -> Side.BOTH
-            heat.coldLeft <= heat.coldRight -> Side.LEFT
-            else -> Side.RIGHT
-        }
-        return Found(Severity.COLD, side, minOf(temp, heat.cold), heat)
+        return Found(Severity.COLD, Side.of(heat.coldSide), minOf(temp, heat.cold), heat)
     }
 
-    private fun hot(heat: Heat, caution: Int, critical: Int): Found? {
+    private fun hot(heat: Heat, critical: Int): Found? {
         if (warningOn && heat.peak >= critical) raise(Severity.CRITICAL)
         val severity = reached
         var found: Found? = null
         if (severity != null && reported.let { it == null || severity > it }) {
-            val side = when {
-                heat.peakLeft >= caution && heat.peakRight >= caution -> Side.BOTH
-                heat.peakLeft >= heat.peakRight -> Side.LEFT
-                else -> Side.RIGHT
-            }
-            found = Found(severity, side, maxOf(eventTemp, heat.peak), heat)
+            found = Found(severity, Side.of(heat.hotSide), maxOf(eventTemp, heat.peak), heat)
             reported = severity
             eventTemp = Int.MIN_VALUE
         }

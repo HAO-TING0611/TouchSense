@@ -18,9 +18,9 @@ import edu.saihs.touchsense.ui.theme.AppTheme
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
-/** One alert in a line: what it was, where, and when. [dayKnown]: the day already stands above the list. */
+/** One alert in a line: what it was, where, and when, in the [words] of the list. [dayKnown]: the day already stands above the list. */
 @Composable
-fun AlertRow(alert: Alert, onClick: () -> Unit, modifier: Modifier = Modifier, dayKnown: Boolean = false) = InfoRow(modifier, onClick) {
+fun AlertRow(alert: Alert, words: DateTexts, today: LocalDate, onClick: () -> Unit, modifier: Modifier = Modifier, dayKnown: Boolean = false) = InfoRow(modifier, onClick) {
     val c = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val sharp = alert.severity == Severity.SHARP
@@ -34,5 +34,5 @@ fun AlertRow(alert: Alert, onClick: () -> Unit, modifier: Modifier = Modifier, d
             style = type.bodySmall, color = c.onSurfaceVariant,
         )
     }
-    Text(shortWhen(alert.timestampMillis, rememberDateTexts(), dayKnown, LocalDate.now()), style = type.bodySmall, color = c.onSurfaceVariant, maxLines = 1)
+    Text(shortWhen(alert.timestampMillis, words, today, dayKnown), style = type.bodySmall, color = c.onSurfaceVariant, maxLines = 1)
 }

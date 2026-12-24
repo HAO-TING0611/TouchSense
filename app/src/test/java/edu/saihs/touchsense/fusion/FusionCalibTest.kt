@@ -1,5 +1,8 @@
 package edu.saihs.touchsense.fusion
 
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -56,17 +59,9 @@ class FusionCalibTest {
 
     @Test
     fun refusesWhatIsNotACalibration() {
-        for (text in listOf("", "{}", "[1, 2]", "{\"version\": 1}", bundled.dropLast(20), bundled.replace("equidistant", "fisheye"), bundled.replace("\"fx\"", "\"f\""))) {
+        for (text in listOf("", "{}", "[1, 2]", "{\"version\": 1}", bundled.dropLast(20), bundled.replace("equidistant", "fisheye"), bundled.replace("\"fx\"", "\"f\""), bundled.replace("\"fx\": ", "\"fx\": NaN, \"f\": "))) {
             assertThrows(text.take(30), IllegalArgumentException::class.java) { FusionCalib.parse(text) }
         }
-    }
-
-    @Test
-    fun readsJson() {
-        val v = MiniJson.parse(""" {"a": [1, -2.5e1, true, null, "x\"\u0041\n"], "b": {}, "c": []} """) as Map<*, *>
-        assertEquals(listOf(1.0, -25.0, true, null, "x\"A\n"), v["a"])
-        assertEquals(emptyMap<String, Any?>(), v["b"])
-        assertEquals(emptyList<Any?>(), v["c"])
     }
 
     @Test
@@ -74,8 +69,8 @@ class FusionCalibTest {
         val g = Golden("lens")
         val (fx, fy, cx, cy) = g.calib.camera.intrinsics(g.width, g.height)
         val out = DoubleArray(2)
-        for (sample in g.meta["distortion"] as List<*>) {
-            val (x, y, u, v) = (sample as List<*>).map { it as Double }
+        for (sample in g.meta.getValue("distortion").jsonArray) {
+            val (x, y, u, v) = sample.jsonArray.map { it.jsonPrimitive.double }
             Geometry.distort(g.calib.camera.dist, (x - cx) / fx, (y - cy) / fy, out)
             assertEquals("x of ($x, $y)", u, fx * out[0] + cx, 1e-6)
             assertEquals("y of ($x, $y)", v, fy * out[1] + cy, 1e-6)

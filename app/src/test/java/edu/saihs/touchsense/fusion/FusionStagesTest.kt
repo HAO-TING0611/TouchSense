@@ -9,8 +9,7 @@ import kotlin.math.abs
 
 /**
  * Every stage of the Kotlin port against what the PC version computed for the same sensor data
- * (tools/pc_vision/fusion/export_golden.py). The camera's shifts are the ones the PC version measured, so
- * that both work on the same geometry; the app's own shift estimate is tested in MotionTest.
+ * (tools/pc_vision/fusion/export_golden.py). The camera's motion is tested in MotionTest.
  *
  * Where the tests ask for equality the two versions do the same arithmetic in the same order. Where they
  * allow a difference, the reason is given at the limit.
@@ -47,8 +46,10 @@ class FusionStagesTest {
             if (!same) differ++
         }
         println("${g.name} $p low-res depth: $differ of ${inv.size} cells differ")
-        // Static scenes: identical. Moving scenes: the PC version multiplies by the rotation with a BLAS routine
-        // whose last bit can differ; a corner that then rounds to the other 1/8 pixel moves a zone border by one cell.
+        // Static scenes: identical. Moving scenes: the app's own estimate of the motion differs from OpenCV's by some
+        // millionths of a pixel (MotionTest), and the PC version multiplies by the rotation with a BLAS routine whose
+        // last bit can differ. Either can change the last digits of a distance, and a corner that then rounds to the
+        // other 1/8 pixel moves a zone border by one cell.
         assertTrue("${g.name} $p: $differ cells differ", differ <= if (g.moving) inv.size / 100 else 0)
     }
 
@@ -139,7 +140,7 @@ class FusionStagesTest {
             val t = g.doubles("ev_t")[e]
             when (kind[e].toInt()) {
                 1 -> (t - g.calib.latency("tof")).let { at -> tofs.add(at to tofFilter.update(FloatArray(64) { g.ints("tof")[i * 64 + it].toFloat() }, at)) }
-                2 -> thermals.add(t - g.calib.latency("thermal") to thermalFilter.update(FloatArray(768) { g.ints("thermal_c100")[i * 768 + it] / 100f }))
+                2 -> thermals.add(t - g.calib.latency("thermal") to thermalFilter.update(g.thermal(i)))
                 else -> if (g.frames.any { it.rgb == i }) {
                     val taken = t - g.calib.latency("rgb") + 1e-6
                     val zones = tofs.last { it.first <= taken }.second
@@ -168,7 +169,7 @@ class FusionStagesTest {
         var ironOff = 0
         for (i in 0 until 256) for (ch in 0..2) {
             assertEquals("turbo $i", turbo[i * 3 + ch].toInt() and 0xFF, Palettes.turbo[i] shr (16 - 8 * ch) and 0xFF)
-            // The app's iron palette (as in HeatVision.kt) interpolates in single precision, the PC version in
+            // The app's iron palette interpolates in single precision, the PC version in
             // double: before the fraction is cut off, that is one level in some entries.
             val d = abs((iron[i * 3 + ch].toInt() and 0xFF) - (Palettes.iron[i] shr (16 - 8 * ch) and 0xFF))
             assertTrue("iron $i", d <= 1)
@@ -186,8 +187,8 @@ class FusionStagesTest {
             val rgb = g.bytes("rgb")
             val edges = g.flags("img_edges")
             val p = FusionShade.Pixel()
-            for (mode in listOf(FusionMode.OVERLAY, FusionMode.DEPTH, FusionMode.THERMAL, FusionMode.RGB)) {
-                val want = if (mode == FusionMode.RGB) rgb else g.bytes("img_" + mode.name.lowercase())
+            for (mode in FusionMode.entries) {
+                val want = g.bytes("img_" + mode.name.lowercase())
                 var off = 0
                 var compared = 0
                 for (y in 0 until g.height) for (x in 0 until g.width) {

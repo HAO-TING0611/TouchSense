@@ -7,7 +7,7 @@ import kotlin.math.sin
 
 /** Rays, projections and rotations of the three sensors. Matrices are 3x3, row-major; points are in mm. */
 internal object Geometry {
-    /** One thermal pixel in degrees (the unit the results are judged in). */
+    /** One thermal pixel up or down in degrees, the unit the results are judged in. One to the side is 75 / 24 = 3.125. */
     const val CELL_DEG = 110.0 / FusionCalib.THERMAL_W
 
     /**
@@ -28,18 +28,28 @@ internal object Geometry {
 
     fun transposed(m: DoubleArray) = doubleArrayOf(m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8])
 
-    /** out = m · (x, y, z). */
+    /** out = m · (x, y, z). The three numbers can come from [out] itself. */
     fun apply(m: DoubleArray, x: Double, y: Double, z: Double, out: DoubleArray) {
         out[0] = m[0] * x + m[1] * y + m[2] * z
         out[1] = m[3] * x + m[4] * y + m[5] * z
         out[2] = m[6] * x + m[7] * y + m[8] * z
     }
 
-    /** out = mᵀ · (x, y, z). */
+    /** out = mᵀ · (x, y, z); they can come from [out] here too. */
     fun applyTransposed(m: DoubleArray, x: Double, y: Double, z: Double, out: DoubleArray) {
         out[0] = m[0] * x + m[3] * y + m[6] * z
         out[1] = m[1] * x + m[4] * y + m[7] * z
         out[2] = m[2] * x + m[5] * y + m[8] * z
+    }
+
+    /**
+     * What the distance sensor measures as [z] mm in zone ([column], [row]), as a point in the camera's frame; result
+     * in [out]. [motion]: rotation from the camera's frame at the time of the reading into the one now; null = none.
+     */
+    fun tofPoint(tof: FusionCalib.Tof, column: Double, row: Double, z: Double, motion: DoubleArray?, out: DoubleArray) {
+        apply(tof.r, (column - tof.cx) / tof.fx * z, (row - tof.cy) / tof.fy * z, z, out)
+        for (k in 0..2) out[k] += tof.t[k]
+        if (motion != null) apply(motion, out[0], out[1], out[2], out)
     }
 
     /**

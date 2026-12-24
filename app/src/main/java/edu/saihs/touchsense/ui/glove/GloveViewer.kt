@@ -1,5 +1,6 @@
 package edu.saihs.touchsense.ui.glove
 
+import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import edu.saihs.touchsense.R
+import edu.saihs.touchsense.TouchSenseApp
 import edu.saihs.touchsense.ui.theme.AppTheme
 import kotlin.math.PI
 import kotlin.math.exp
@@ -66,17 +68,18 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 
-/** The glove's model, read in the background; null as long as that lasts. */
+/** Reads the glove's model, 1.7 MB. */
+fun loadGloveModel(context: Context): Result<GloveModel> =
+    runCatching { GloveModel(context.resources.openRawResource(R.raw.glove).use { it.readBytes() }) }.onFailure { Log.e(TAG, "model", it) }
+
+/** The app's one model of the glove, read in the background; null as long as that lasts, but only the first time. */
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 fun rememberGloveModel(): Result<GloveModel>? {
-    val context = LocalContext.current.applicationContext
-    return produceState<Result<GloveModel>?>(null) {
-        value = withContext(Dispatchers.IO) { runCatching { GloveModel(context.resources.openRawResource(R.raw.glove).use { it.readBytes() }) } }
-            .onFailure { Log.e(TAG, "model", it) }
-    }.value
+    val model = (LocalContext.current.applicationContext as TouchSenseApp).container.gloveModel
+    return produceState(if (model.isCompleted) model.getCompleted() else null) { value = model.await() }.value
 }
 
 private const val TAG = "GloveViewer"
@@ -218,7 +221,7 @@ class Stage(private val model: GloveModel) {
     /** Where [part] is on that view: a box for each of its pieces. */
     fun boxes(part: Part, width: Float, height: Float): List<Rect> = now().let { p ->
         val camera = ModelCamera(p.look, width, height)
-        model.pieces.filter { it.id in part.pieces }.map { camera.box(it, p.open) }
+        model.piecesOf(part).map { camera.box(it, p.open) }
     }
 
     /** Places on these pieces, on that view. */

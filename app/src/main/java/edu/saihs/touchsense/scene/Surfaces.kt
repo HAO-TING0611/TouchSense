@@ -2,7 +2,7 @@ package edu.saihs.touchsense.scene
 
 import edu.saihs.touchsense.fusion.FusionCalib
 import edu.saihs.touchsense.fusion.FusionFrame
-import edu.saihs.touchsense.vision.Box
+import edu.saihs.touchsense.model.Box
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -24,8 +24,10 @@ internal class Depths(f: FusionFrame, camera: FusionCalib.Camera) {
         val borrowed = f.thermalLow[i * 4 + 3] > 0      // guessed from neighbours outside the sensor's view
         if (borrowed || f.depthLow[i * 4 + 1] <= 0 || f.depthLow[i * 4] <= 0) 0f else f.depthLow[i * 4 + 1] / f.depthLow[i * 4]
     }
+    /** How many cells the distance sensor reaches. */
+    private val reached = mm.count { it > 0 }
     /** The nearest reading of all; null without distances. The glove's vibration points there. */
-    val nearestMm: Int? = mm.filter { it > 0 }.minOrNull()?.toInt()
+    val nearestMm: Int? = if (reached == 0) null else mm.minOf { if (it > 0) it else Float.MAX_VALUE }.toInt()
 
     /** Focal lengths and centre of the camera in cells. */
     private val camera = camera.intrinsics(width, height).map { it.toFloat() }
@@ -64,34 +66,29 @@ internal class Depths(f: FusionFrame, camera: FusionCalib.Camera) {
     /** What stands in front of the background within [reachMm], the nearest first. */
     fun surfaces(reachMm: Int): List<Surface> {
         val left = BooleanArray(mm.size) { mm[it] > 0 && !background[it] }
-        val order = mm.indices.filter { left[it] && mm[it] <= reachMm }.sortedBy { mm[it] }
         val queue = IntArray(mm.size)
         val out = ArrayList<Surface>()
-        for (first in order) {
-            if (!left[first]) continue
+        while (true) {
+            var first = -1
+            for (i in mm.indices) if (left[i] && mm[i] <= reachMm && (first < 0 || mm[i] < mm[first])) first = i
+            if (first < 0) break
             // The connected cells at about the depth of the nearest one.
             val limit = max(mm[first] * SAME, mm[first] + SAME_MM)
-            val cells = BooleanArray(mm.size)
-            var end = 0
-            fun visit(i: Int) { if (left[i] && mm[i] <= limit) { left[i] = false; cells[i] = true; queue[end++] = i } }
-            visit(first)
-            var at = 0
-            while (at < end) {
-                val i = queue[at++]
-                val x = i % width
-                if (x > 0) visit(i - 1)
-                if (x < width - 1) visit(i + 1)
-                if (i >= width) visit(i - width)
-                if (i < mm.size - width) visit(i + width)
+            val end = flood(first, width, queue) { i ->
+                val same = left[i] && mm[i] <= limit
+                if (same) left[i] = false
+                same
             }
             if (end < MIN_CELLS) continue
+            val cells = BooleanArray(mm.size)
+            for (k in 0 until end) cells[queue[k]] = true
             val z = FloatArray(end) { mm[queue[it]] }.apply { sort() }[end / 10]
             val (x0, y0, x1, y1) = sides { cells[it] }
             // Smaller things are leftovers: glare from the sensor's window, steps in the depth map.
             if ((min(x1 - x0, y1 - y0) + 1) * z / camera[0] < SMALLEST_MM) continue
             // A wall that is not flat enough for takeOutPlane still reaches three sides of what the sensor sees, or fills most of it.
             val touching = listOf(x0 - seen[0], y0 - seen[1], seen[2] - x1, seen[3] - y1).count { it < zone }
-            if (touching >= 3 || end > FILLS * mm.count { it > 0 } || !standsOut(cells)) continue
+            if (touching >= 3 || end > FILLS * reached || !standsOut(cells)) continue
             out += Surface(this, cells, end, z.toInt(), Box(x0 / width.toFloat(), y0 / height.toFloat(), (x1 + 1f) / width, (y1 + 1f) / height))
         }
         return out.sortedBy { it.mm }
@@ -203,7 +200,7 @@ internal class Depths(f: FusionFrame, camera: FusionCalib.Camera) {
         return if (background) count else 0
     }
 
-    private fun sides(use: (Int) -> Boolean): IntArray {
+    private inline fun sides(use: (Int) -> Boolean): IntArray {
         val s = intArrayOf(width, height, -1, -1)
         for (i in mm.indices) if (use(i)) { s[0] = min(s[0], i % width); s[1] = min(s[1], i / width); s[2] = max(s[2], i % width); s[3] = max(s[3], i / width) }
         return s

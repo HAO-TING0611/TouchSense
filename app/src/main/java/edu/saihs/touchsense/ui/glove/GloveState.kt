@@ -9,7 +9,6 @@ import edu.saihs.touchsense.link.LinkProblem
 import edu.saihs.touchsense.model.DeviceStatus
 import edu.saihs.touchsense.model.Direction
 import edu.saihs.touchsense.model.GloveFunction
-import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.SharpState
 import edu.saihs.touchsense.model.SharpStatus
@@ -51,8 +50,6 @@ data class GloveState(
     val last: LastLink? = null,
     /** No distances have come for a second. That must never read as "nothing is near". */
     val distanceLate: Boolean = false,
-    /** The motors that are switched on (Motor masks); without a link as the glove told last. */
-    val motors: Int = Motor.SIX,
 ) {
     val connected get() = connection == ConnectionState.Connected
 
@@ -63,12 +60,12 @@ data class GloveState(
 fun DeviceRepository.gloveState(): Flow<GloveState> {
     val signs = combine(connection.lately(), signal.map { it?.bars to (it?.weak == true) }.distinctUntilChanged(), lastLink, ::Triple)
     return combine(
-        combine(connection, status, problem, ::Triple), combine(functions, pendingFunctions, motors, ::Triple), combine(sharp, sharp.lastingProblem(), ::Pair), distance, signs,
-    ) { (connection, status, problem), (functions, pending, motors), (sharp, sharpProblem), distance, (lately, signal, last) ->
+        combine(connection, status, problem, ::Triple), combine(functions, pendingFunctions, ::Pair), combine(sharp, sharp.lastingProblem(), ::Pair), distance, signs,
+    ) { (connection, status, problem), (functions, pending), (sharp, sharpProblem), distance, (lately, signal, last) ->
         GloveState(
             connection, status, functions, sharp, sharpProblem,
             distance?.nearestMm?.let { (it / 10f).roundToInt() }?.takeIf { it <= GloveProtocol.NEAR_MAX_CM }, distance?.direction ?: Direction.AHEAD, problem, pending,
-            signal.first, signal.second, pausing = lately && connection != ConnectionState.Connected, last, distanceLate = distance == null, motors,
+            signal.first, signal.second, pausing = lately && connection != ConnectionState.Connected, last, distanceLate = distance == null,
         )
     }.scan(GloveState()) { before, now -> if (now.pausing && now.functions == null) now.copy(functions = before.functions) else now }.drop(1)
 }
@@ -145,18 +142,10 @@ data class Headline(
     val tempC: Float?,
 )
 
-fun levelOf(s: DeviceStatus): Severity? = when {
-    s.hottestC >= s.criticalC -> Severity.CRITICAL
-    s.hottestC >= s.warningC -> Severity.WARNING
-    s.hottestC >= s.triggerC -> Severity.CAUTION
-    s.coldestC <= s.coldC -> Severity.COLD
-    else -> null
-}
-
 /** [scene]: what is marked on the picture that is on the screen. */
 fun headline(g: GloveState, scene: Scene?): Headline {
     val s = g.status?.takeIf { it.sensorOk }
-    val level = s?.let(::levelOf)
+    val level = s?.run { levels.of(hottestC) ?: levels.of(coldestC) }
     // The glove's own limit counts for both; the picture may be a moment behind.
     val hazard = g.sharp?.seen ?: scene?.hazard?.takeIf { g.on(GloveFunction.SHARP) == true }
     val thing = scene?.let { sc -> sc.target?.takeIf { it.hazard == hazard }?.thing ?: sc.sharp.firstOrNull { it.hazard == hazard }?.thing }

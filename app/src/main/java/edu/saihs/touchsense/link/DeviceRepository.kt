@@ -6,51 +6,47 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
-import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.core.content.edit
 import edu.saihs.touchsense.R
 import edu.saihs.touchsense.data.AlertDao
-import edu.saihs.touchsense.data.AlertEntity
-import edu.saihs.touchsense.model.Alert
 import edu.saihs.touchsense.model.DeviceStatus
+import edu.saihs.touchsense.model.Direction
+import edu.saihs.touchsense.model.Feature
 import edu.saihs.touchsense.model.GloveFunction
+import edu.saihs.touchsense.model.HeatLevels
 import edu.saihs.touchsense.model.Motor
-import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.SharpState
 import edu.saihs.touchsense.model.SharpStatus
-import edu.saihs.touchsense.model.Side
 import edu.saihs.touchsense.vision.SharpModel
 import edu.saihs.touchsense.vision.SharpVision
 import edu.saihs.touchsense.vision.VisionState
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import javax.net.SocketFactory
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 sealed interface ConnectionState {
     /** No glove chosen yet: show the connect screen. */
@@ -64,43 +60,41 @@ sealed interface ConnectionState {
 sealed interface SavedDevice {
     val name: String
     val address: String
+    /** Whether it can be tried at all: Android and OkHttp throw for anything else. */
+    val valid: Boolean
 
     /** This app joins the glove's own hotspot. A name ending in "-" matches any glove that starts with it. */
     data class Hotspot(val ssid: String, val password: String) : SavedDevice {
         override val name get() = ssid.trimEnd('-')
         /** The glove's fixed address on its own hotspot. */
         override val address get() = "192.168.4.1"
+        override val valid get() = ssid.isNotEmpty() && Charsets.UTF_8.newEncoder().canEncode(ssid) &&
+            (password.isEmpty() || password.length >= 8 && password.all { it.code in 32..126 })
     }
 
     /** The glove is on the phone's hotspot, or on the same Wi-Fi: connect to its address. */
     data class Address(val host: String) : SavedDevice {
         override val name get() = "TouchSense"
         override val address get() = host
+        override val valid get() = "http://$host/".toHttpUrlOrNull()?.host.equals(host, ignoreCase = true)
     }
 }
 
-/** Why there are no readings, when the app knows the reason. */
+/** Why there are no readings or no warnings, when the app knows the reason. */
 enum class LinkProblem(@param:StringRes val textRes: Int) {
     HOTSPOT_NOT_JOINED(R.string.problem_hotspot),
     NO_PERMISSION(R.string.problem_permission),
     INCOMPATIBLE(R.string.problem_incompatible),
     NO_SENSOR_BOARD(R.string.fault_board),
-    LOW_BATTERY(R.string.fault_thermal_off_text),
-    NO_THERMAL(R.string.fault_thermal_text),
-}
-
-/** Result of asking for one live thermal frame. */
-sealed interface LiveFrame {
-    data object NotConnected : LiveFrame
-    data object Failed : LiveFrame
-    class Ok(val heat: Heat) : LiveFrame { val frame get() = heat.frame }
+    TESTING(R.string.fault_testing),
+    NO_THERMAL(R.string.sensor_no_camera),
 }
 
 /**
  * App-wide owner of the link to the glove: remembers how to reach it, keeps it connected,
- * and sends commands. Also gives access to the stored alert history.
+ * and sends commands. What the glove warned about is in [history].
  */
-class DeviceRepository(context: Context, private val alertDao: AlertDao, private val scope: CoroutineScope) {
+class DeviceRepository(context: Context, alertDao: AlertDao, private val scope: CoroutineScope) {
     private val context = context.applicationContext
     private val prefs = context.getSharedPreferences("device", Context.MODE_PRIVATE)
     private val glove = GloveLink()
@@ -111,20 +105,12 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
     val device: StateFlow<SavedDevice?> = _device.asStateFlow()
 
     private val stopReason = MutableStateFlow<LinkProblem?>(null)
-    val problem: StateFlow<LinkProblem?> = combine(stopReason, glove.state) { reason, link ->
-        when {
-            reason != null -> reason
-            link.incompatible -> LinkProblem.INCOMPATIBLE
-            link.camera?.sensorBoardAlive == false -> LinkProblem.NO_SENSOR_BOARD
-            link.thermalOff -> LinkProblem.LOW_BATTERY
-            link.thermalBroken -> LinkProblem.NO_THERMAL
-            else -> null
-        }
-    }.stateIn(scope, SharingStarted.Eagerly, null)
+    val problem: StateFlow<LinkProblem?> = combine(stopReason, glove.state) { reason, link -> reason ?: link.problem }
+        .stateIn(scope, SharingStarted.Eagerly, null)
 
     // The glove has two heat levels. The third one, critical, is only used by this app.
     private val levels = context.getSharedPreferences("levels", Context.MODE_PRIVATE)
-    private val criticalC = MutableStateFlow(levels.getFloat(KEY_CRITICAL, DEFAULT_CRITICAL_C))
+    private val criticalC = MutableStateFlow(levels.getFloat(KEY_CRITICAL, HeatLevels.DEFAULT.criticalC))
 
     private val home = context.getSharedPreferences("home", Context.MODE_PRIVATE)
     private val _showPicture = MutableStateFlow(home.getBoolean(KEY_PICTURE, true))
@@ -136,14 +122,14 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
         _showPicture.value = on
     }
 
+    val history = AlertHistory(alertDao, home, scope, glove, criticalC)
+
     /** Live readings; null until the glove has sent its state, its settings and a first thermal image. */
     val status: StateFlow<DeviceStatus?> = combine(glove.state, glove.thermal, criticalC, ::toStatus)
         .stateIn(scope, SharingStarted.Eagerly, null)
 
-    /** The motors that are switched on (Motor masks). Without a link as the glove told last, so that the app still draws the right glove. */
-    val motors: StateFlow<Int> = glove.state.mapNotNull { it.params[GloveProtocol.P_MOTOR_MASK] }.distinctUntilChanged()
-        .onEach { home.edit { putInt(KEY_MOTORS, it) } }
-        .stateIn(scope, SharingStarted.Eagerly, home.getInt(KEY_MOTORS, Motor.SIX))
+    /** The newest [status] there was, for the settings sheets: when the link breaks, nothing on them jumps. */
+    val lastStatus: StateFlow<DeviceStatus?> = status.filterNotNull().stateIn(scope, SharingStarted.Eagerly, null)
 
     /** The functions switched on, null when unknown; a tap shows at once, before the glove confirms it. */
     val functions: StateFlow<Set<GloveFunction>?> = combine(glove.state, glove.wantedFeatures) { link, wanted ->
@@ -155,6 +141,7 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
         pending(link.glove?.features, wanted)
     }.stateIn(scope, SharingStarted.Eagerly, emptySet())
 
+    /** The newest distance image; null without one. The glove sends them only while something collects this. */
     val distance: StateFlow<Distance?> = glove.distance
 
     /** How good the link is; null without one, or when the glove doesn't tell. */
@@ -219,11 +206,9 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
         }
     }.stateIn(scope, SharingStarted.Eagerly, if (_device.value == null) ConnectionState.NoDevice else ConnectionState.Disconnected)
 
-    private val _userDisconnected = MutableStateFlow(prefs.getBoolean(KEY_PAUSED, false))
-    /** True after the user tapped Disconnect: no auto-reconnect until they tap Connect. */
-    val userDisconnected: StateFlow<Boolean> = _userDisconnected.asStateFlow()
-
     private var linkJob: Job? = null
+    /** Another glove, or another way to it, was chosen: what is known about the signal is not about this one. */
+    private var newGlove = false
 
     /** Choose a glove (from the connect screen) and start keeping it connected. */
     fun select(device: SavedDevice) {
@@ -235,42 +220,23 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
             }
         }
         stop()
-        glove.forgetSignal()
-        _userDisconnected.value = false
+        newGlove = true
         _device.value = device
         start()
-    }
-
-    /** User asked to connect: clears a previous Disconnect and starts again. */
-    fun connect() {
-        if (_userDisconnected.value) {
-            prefs.edit { putBoolean(KEY_PAUSED, false) }
-            _userDisconnected.value = false
-        }
-        start()
-    }
-
-    /** User asked to disconnect: drop the link and stay offline (also across app restarts). */
-    fun disconnect() {
-        prefs.edit { putBoolean(KEY_PAUSED, true) }
-        _userDisconnected.value = true
-        stop()
     }
 
     /** Back to the connect screen to choose another glove or another way to connect. */
     fun forget() {
         stop()
-        glove.forgetSignal()
         prefs.edit { clear() }
-        _userDisconnected.value = false
         _device.value = null
     }
 
-    /** Connects and keeps reconnecting to the saved glove. Safe to call repeatedly; no-op after Disconnect. */
+    /** Connects and keeps reconnecting to the chosen glove. Safe to call repeatedly. */
     @Synchronized
     fun start() {
-        val device = _device.value ?: return
-        if (_userDisconnected.value || linkJob?.isActive == true) return
+        val device = _device.value?.takeIf { it.valid } ?: return
+        if (linkJob?.isActive == true) return
         if (!hasLocalNetworkPermission(context)) {
             stopReason.value = LinkProblem.NO_PERMISSION
             return
@@ -278,8 +244,11 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
         stopReason.value = null
         trying.value = true
         val previous = linkJob
+        val fresh = newGlove
+        newGlove = false
         linkJob = scope.launch {
-            previous?.join()   // a cancelled session clears the shared state as it ends
+            previous?.join()   // a cancelled session clears the shared state as it ends, and counts as a break
+            if (fresh) glove.forgetSignal()
             when (device) {
                 is SavedDevice.Address -> talk(device.host)
                 is SavedDevice.Hotspot -> {
@@ -335,14 +304,14 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
             }
         }
         launch {
-            features.combine(vision.state) { on, seen -> on != NO_CAMERA && on and Feature.SHARP != 0 && seen.step != VisionState.Step.BROKEN }
-                .distinctUntilChanged().collectLatest { if (it) stayAwake() }
+            val watching = features.combine(vision.state) { on, seen -> on != NO_CAMERA && on and Feature.SHARP != 0 && seen.step != VisionState.Step.BROKEN }
+            needsAwake(watching, glove.state.map { it.open }).collectLatest { if (it) stayAwake() }
         }
         glove.run(host, sockets = sockets)
     }
 
     /** The phone is in a pocket with its screen off while the glove is worn; the recognition of sharp objects must go on. */
-    @SuppressLint("WakelockTimeout")   // it ends with the recognition, however long the glove is worn
+    @SuppressLint("WakelockTimeout")   // needsAwake ends it, however long the glove is worn
     private suspend fun stayAwake() {
         val lock = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TouchSense:vision")
         lock.acquire()
@@ -360,28 +329,27 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
         val g = link.glove ?: return null
         val p = link.params
         if (!p.keys.containsAll(GloveLink.NEEDED_PARAMS)) return null
-        if (heat == null && !link.thermalBroken && !link.thermalOff) return null
+        if (heat == null && !link.thermalBroken) return null
         val caution = p.getValue(GloveProtocol.P_HOT_WARN)
         val warning = p.getValue(GloveProtocol.P_HOT_STRONG)
         val (hotLeft, hotRight) = heat?.hotPixels(caution) ?: (0 to 0)
         return DeviceStatus(
             batteryPercent = g.batteryPercent,
             charging = g.charging,
-            sensorOk = heat != null && !link.thermalBroken && !link.thermalOff,
-            thermalOff = link.thermalOff,
+            sensorOk = heat != null && !link.thermalBroken,
             distanceOk = !g.has(GloveStatus.ERR_TOF),
             cameraOk = link.camera?.cameraOk == true,
             cameraOff = link.cameraOff,
             displayOk = !g.has(GloveStatus.ERR_OLED),
             fuelGaugeOk = !g.has(GloveStatus.ERR_FUEL_GAUGE),
             pattern = g.pattern,
-            vibrating = g.pattern == GloveStatus.PAT_DANGER,
             peakLeftC = (heat?.peakLeft ?: 0) / 100f,
             peakRightC = (heat?.peakRight ?: 0) / 100f,
             coldestC = (heat?.cold ?: 0) / 100f,
+            hotSide = heat?.hotSide ?: Direction.AHEAD,
             triggerC = caution / 100f,
             warningC = warning / 100f,
-            criticalC = maxOf(criticalC, warning / 100f + 1),
+            criticalC = criticalLevel(criticalC, warning) / 100f,
             coldC = p.getValue(GloveProtocol.P_COLD) / 100f,
             hotLeft = hotLeft,
             hotRight = hotRight,
@@ -400,25 +368,25 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
     suspend fun setFunction(function: GloveFunction, on: Boolean): Boolean =
         if (on) glove.setFeatures(on = function.feature) else glove.setFeatures(off = function.feature)
 
-    suspend fun setLevels(cautionC: Float, warningC: Float, criticalC: Float, coldC: Float): Boolean {
-        val caution = (cautionC * 100).roundToInt()
-        val warning = (warningC * 100).roundToInt()
+    suspend fun setLevels(new: HeatLevels): Boolean {
+        val caution = (new.cautionC * 100).roundToInt()
+        val warning = (new.warningC * 100).roundToInt()
         val current = glove.state.value.params[GloveProtocol.P_HOT_WARN] ?: return false
         // The glove refuses caution >= warning, also for the moment between the two messages.
         val order = listOf(GloveProtocol.P_HOT_WARN to caution, GloveProtocol.P_HOT_STRONG to warning)
             .let { if (warning > current) it.reversed() else it }
-        val cold = GloveProtocol.P_COLD to (coldC * 100).roundToInt()
+        val cold = GloveProtocol.P_COLD to (new.coldC * 100).roundToInt()
         for ((id, value) in order + cold) {
             if (glove.state.value.params[id] != value && !glove.setParam(id) { value }) return false
         }
-        levels.edit { putFloat(KEY_CRITICAL, criticalC) }
-        this.criticalC.value = criticalC
+        levels.edit { putFloat(KEY_CRITICAL, new.criticalC) }
+        criticalC.value = new.criticalC
         return true
     }
 
-    /** Switches [motors] (Motor masks) on or off. The glove refuses to switch the last one off. */
-    suspend fun setMotorsEnabled(motors: Int, enabled: Boolean): Boolean =
-        glove.setParam(GloveProtocol.P_MOTOR_MASK) { if (enabled) it or motors else it and motors.inv() }
+    /** Switches [motor] on or off. The glove refuses to switch the last one off. */
+    suspend fun setMotorEnabled(motor: Motor, enabled: Boolean): Boolean =
+        glove.setParam(GloveProtocol.P_MOTOR_MASK) { if (enabled) it or motor.mask else it and motor.mask.inv() }
 
     suspend fun setMotorStrength(value: Int): Boolean = glove.setParam(GloveProtocol.P_MOTOR_MAX) { value }
 
@@ -436,97 +404,11 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
 
     val testResults: SharedFlow<GloveProtocol.TestResult> = glove.testReplies
 
-    private var lastFrame: Heat? = null
-
-    /** Waits for the next thermal frame, for the sensor view. */
-    suspend fun liveFrame(): LiveFrame {
-        if (!glove.state.value.open) return LiveFrame.NotConnected
-        val heat = withTimeoutOrNull(FRAME_WAIT_MS) { glove.thermal.first { it != null && it !== lastFrame } } ?: return LiveFrame.Failed
-        lastFrame = heat
-        return LiveFrame.Ok(heat)
-    }
-
-    // ---- Alert history ----
-
-    private val _newAlerts = MutableSharedFlow<Alert>(extraBufferCapacity = 16)
-    /** Alerts as they happen (for notifications). History is in [alerts]. */
-    val newAlerts: SharedFlow<Alert> = _newAlerts
-
-    init {
-        scope.launch {
-            val tracker = AlertTracker()
-            glove.reports.collect { report ->
-                when (report) {
-                    is GloveLink.Report.Sharp -> if (tracker.onSharp(report.alert, SystemClock.elapsedRealtime())) save(report.alert)
-                    is GloveLink.Report.Alert -> tracker.onAlert(report.alert)
-                    is GloveLink.Report.Frame -> {
-                        val p = glove.state.value.params
-                        val caution = p[GloveProtocol.P_HOT_WARN] ?: return@collect
-                        val cold = p[GloveProtocol.P_COLD] ?: return@collect
-                        tracker.onFrame(report.heat, caution, (criticalC.value * 100).roundToInt(), cold).forEach { save(it) }
-                    }
-                    GloveLink.Report.Closed -> tracker.clear()
-                }
-            }
-        }
-    }
-
-    private suspend fun save(alert: GloveProtocol.SharpAlert) = save(
-        AlertEntity(
-            deviceAlertId = 0,
-            severity = Severity.SHARP.code,
-            side = Side.BOTH.bits,
-            maxTempCenti = 0,
-            timestampMillis = System.currentTimeMillis(),
-            hazard = alert.hazard?.code,
-            distanceMm = alert.distanceMm,
-        ),
-    )
-
-    private suspend fun save(found: AlertTracker.Found) {
-        val bytes = ByteBuffer.allocate(Heat.PIXELS * 2).order(ByteOrder.LITTLE_ENDIAN)
-        bytes.asShortBuffer().put(found.heat.frame)
-        save(AlertEntity(
-            deviceAlertId = 0,   // the glove does not number its alerts
-            severity = found.severity.code,
-            side = found.side.bits,
-            maxTempCenti = found.temp,
-            timestampMillis = System.currentTimeMillis(),
-            snapshot = bytes.array(),
-        ))
-    }
-
-    private suspend fun save(entity: AlertEntity) {
-        _newAlerts.tryEmit(entity.copy(id = alertDao.insert(entity)).toAlert())
-    }
-
-    val alerts: Flow<List<Alert>> = alertDao.observeAll().map { list -> list.map { it.toAlert() } }
-
-    private val _seenAlert = MutableStateFlow(home.getLong(KEY_SEEN, 0))
-    /** The newest alert that the user has looked at. Those with a higher id are new; ids are never used twice. */
-    val seenAlert: StateFlow<Long> = _seenAlert.asStateFlow()
-
-    fun setAlertSeen(id: Long) {
-        if (id <= _seenAlert.value) return
-        home.edit { putLong(KEY_SEEN, id) }
-        _seenAlert.value = id
-    }
-
-    fun alert(id: Long): Flow<Alert?> = alertDao.observe(id).map { it?.toAlert() }
-
-    suspend fun clearHistory() = alertDao.clear()
-
-    /** Deletes one alert; returns it so the UI can offer Undo. */
-    suspend fun deleteAlert(id: Long): AlertEntity? = alertDao.get(id)?.also { alertDao.delete(id) }
-
-    suspend fun restoreAlert(alert: AlertEntity) {
-        alertDao.insert(alert)   // keeps its id, so it lands back in place
-    }
-
+    /** Older versions of the app also saved an address or a password that can't be used: then the user has to choose again. */
     private fun loadDevice(): SavedDevice? {
-        prefs.getString(KEY_HOST, null)?.let { return SavedDevice.Address(it) }
-        val ssid = prefs.getString(KEY_SSID, null) ?: return null
-        return SavedDevice.Hotspot(ssid, prefs.getString(KEY_PASSWORD, null).orEmpty())
+        val address = prefs.getString(KEY_HOST, null)?.let { SavedDevice.Address(it) }
+        val hotspot = prefs.getString(KEY_SSID, null)?.let { SavedDevice.Hotspot(it, prefs.getString(KEY_PASSWORD, null).orEmpty()) }
+        return (address ?: hotspot)?.takeIf { it.valid }
     }
 
     /** What the video connection is used for. */
@@ -537,13 +419,9 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
         private const val KEY_SSID = "ssid"
         private const val KEY_PASSWORD = "password"
         private const val KEY_HOST = "host"
-        private const val KEY_PAUSED = "user_disconnected"
         private const val KEY_CRITICAL = "critical_c"
         private const val KEY_PICTURE = "show_picture"
-        private const val KEY_SEEN = "seen_alert"
-        private const val KEY_MOTORS = "motors"
-        private const val DEFAULT_CRITICAL_C = 90f
-        private const val FRAME_WAIT_MS = 2_000L
+        private const val OFFLINE_AWAKE_MS = 10 * 60_000L
         /** Instead of the feature bits: the glove switched its camera off to save the battery. */
         private const val NO_CAMERA = -1
 
@@ -551,11 +429,16 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
         internal fun pending(confirmed: Int?, wanted: Int?): Set<GloveFunction> =
             if (confirmed == null || wanted == null) emptySet() else GloveFunction.entries.filter { confirmed xor wanted and it.feature != 0 }.toSet()
 
-        private val GloveFunction.feature get() = when (this) {
-            GloveFunction.TEMPERATURE -> Feature.THERMAL
-            GloveFunction.GRASP -> Feature.GRASP
-            GloveFunction.SHARP -> Feature.SHARP
-        }
+        /**
+         * Whether the phone must not sleep: while it is [watching] for sharp objects. Once the link is gone only for
+         * [offlineMs] more: the glove may be switched off for the night.
+         */
+        internal fun needsAwake(watching: Flow<Boolean>, linked: Flow<Boolean>, offlineMs: Long = OFFLINE_AWAKE_MS): Flow<Boolean> = channelFlow {
+            watching.combine(linked, ::Pair).distinctUntilChanged().collectLatest { (watching, linked) ->
+                send(watching)
+                if (watching && !linked) { delay(offlineMs); send(false) }
+            }
+        }.distinctUntilChanged()
 
         /** Android 17 asks the user before an app may reach devices on the local network. */
         fun hasLocalNetworkPermission(context: Context) = Build.VERSION.SDK_INT < 37 ||

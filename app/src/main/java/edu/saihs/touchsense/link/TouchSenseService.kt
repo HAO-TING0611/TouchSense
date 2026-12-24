@@ -50,8 +50,8 @@ class TouchSenseService : LifecycleService() {
         )
         repo.start()
         lifecycleScope.launch {
-            combine(repo.connection, repo.device, repo.userDisconnected) { c, d, off -> Triple(c, d, off) }.collect { (c, d, off) ->
-                if (d == null || off) {   // forgotten or disconnected by the user: nothing to keep alive
+            combine(repo.connection, repo.device, ::Pair).collect { (c, d) ->
+                if (d == null) {   // forgotten by the user: nothing to keep alive
                     stopSelf()
                     return@collect
                 }
@@ -63,7 +63,7 @@ class TouchSenseService : LifecycleService() {
                 nm.notify(ONGOING_ID, ongoing(text))
             }
         }
-        lifecycleScope.launch { repo.newAlerts.collect(::notifyAlert) }
+        lifecycleScope.launch { repo.history.newAlerts.collect(::notifyAlert) }
     }
 
     private fun notifyAlert(alert: Alert) {
@@ -73,7 +73,7 @@ class TouchSenseService : LifecycleService() {
         val sharp = alert.severity == Severity.SHARP
         val word = translated(alert.severity.labelRes)
         val title = when {
-            !sharp -> translated(R.string.notif_alert_title, word, alert.maxTempC.roundToInt())
+            !sharp -> translated(R.string.level_and_temp, word, alert.maxTempC.roundToInt())
             alert.hazard != null -> translated(R.string.notif_sharp_title, translated(alert.hazard.labelRes))
             else -> word
         }
@@ -87,7 +87,7 @@ class TouchSenseService : LifecycleService() {
             .setContentIntent(openApp())
             .setAutoCancel(true)
             .build()
-        nm.notify(ALERT_ID_BASE + alert.id.toInt(), n)
+        nm.notify(ALERT_ID_BASE + (alert.id % MAX_SHOWN).toInt(), n)
     }
 
     private fun ongoing(text: String): Notification =
@@ -118,12 +118,17 @@ class TouchSenseService : LifecycleService() {
         private const val CHANNEL_ALERTS = "alerts"
         private const val ONGOING_ID = 1
         private const val ALERT_ID_BASE = 1000
+        /** A new alert takes the place of an old one: Android drops the notifications of an app that has too many, without a word. */
+        private const val MAX_SHOWN = 20
 
-        /** Starts the service if a glove is chosen and the user did not disconnect it. */
+        /** If a glove is chosen, connects to it and starts the service that keeps the link alive. */
         fun startIfReady(context: Context) {
             val app = context.applicationContext as TouchSenseApp
             val repo = app.container.repository
-            if (repo.device.value == null || repo.userDisconnected.value) return
+            if (repo.device.value == null) return
+            // Not left to the service: it may run already, without the permission that the user has given just now. After a
+            // hotspot that could not be joined the app waits for the user, or Android's dialog would open again and again.
+            if (repo.problem.value != LinkProblem.HOTSPOT_NOT_JOINED) repo.start()
             ContextCompat.startForegroundService(context, Intent(context, TouchSenseService::class.java))
         }
     }

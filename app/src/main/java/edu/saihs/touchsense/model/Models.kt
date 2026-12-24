@@ -38,14 +38,18 @@ enum class SharpState { STARTING, WATCHING, TOO_DARK, NO_VIDEO, LATE, LOW_BATTER
 /** The sharp-object recognition while it is switched on; [seen] is what it sees now. */
 data class SharpStatus(val state: SharpState, val seen: Hazard? = null)
 
-/** Which half of the view (and which motor) an alert came from. Bit 0 = left, bit 1 = right. */
+/** Where the thing was that an alert is about, seen from the hand. Bit 0 = left, bit 1 = right. */
 enum class Side(val bits: Int, @param:StringRes val labelRes: Int) {
+    AHEAD(0, R.string.direction_ahead),
     LEFT(1, R.string.side_left),
     RIGHT(2, R.string.side_right),
+    /** Only in entries from older versions, which went by the two halves of the picture, and for sharp objects: the glove tells no side for them. */
     BOTH(3, R.string.side_both);
 
     companion object {
-        fun fromBits(bits: Int): Side? = entries.firstOrNull { it.bits == (bits and 3) }
+        fun fromBits(bits: Int): Side = entries.first { it.bits == (bits and 3) }
+
+        fun of(direction: Direction): Side = when (direction) { Direction.LEFT -> LEFT; Direction.AHEAD -> AHEAD; Direction.RIGHT -> RIGHT }
     }
 }
 
@@ -56,41 +60,36 @@ enum class Direction(@param:StringRes val labelRes: Int) {
     RIGHT(R.string.direction_right),
 }
 
-/** The glove functions that can be switched on Home. */
-enum class GloveFunction { TEMPERATURE, GRASP, SHARP }
+/** The three independent feature switches (bits of STATUS `info_mode`). All are on after the glove starts. */
+object Feature {
+    const val SHARP = 0x01
+    const val THERMAL = 0x02
+    const val GRASP = 0x04
+}
+
+/** The glove functions that can be switched on Home; [feature] is the glove's switch for it. */
+enum class GloveFunction(val feature: Int) { TEMPERATURE(Feature.THERMAL), GRASP(Feature.GRASP), SHARP(Feature.SHARP) }
 
 /**
- * The vibration motors; [bit] is the glove's motor number minus one. Seen on the back of a right hand. A glove with four
- * of them has no [WRIST_LEFT] and [WRIST_RIGHT]; the others sit left, in front, right and towards the wrist.
+ * The four vibration motors, as they sit on the back of a right hand; [BACK] is the one towards the wrist. [bit] is the
+ * glove's motor number (ERM2, 4, 5, 6) minus one: ERM1 and ERM3 do not exist any more.
  */
-enum class Motor(val bit: Int) {
-    WRIST_LEFT(0), WRIST_MIDDLE(1), WRIST_RIGHT(2), FINGER_LEFT(3), FINGER_MIDDLE(4), FINGER_RIGHT(5);
+enum class Motor(val bit: Int, @param:StringRes val labelRes: Int) {
+    LEFT(3, R.string.place_left), FRONT(4, R.string.place_front), RIGHT(5, R.string.place_right), BACK(1, R.string.place_back);
 
     val mask get() = 1 shl bit
 
     companion object {
-        val FINGERS = listOf(FINGER_LEFT, FINGER_MIDDLE, FINGER_RIGHT)
-        val WRIST = listOf(WRIST_LEFT, WRIST_MIDDLE, WRIST_RIGHT)
-
-        /** All motors of a glove with six, and of one with four, as masks. */
-        const val SIX = 0x3F
-        const val FOUR = 0x3A
+        /** The masks of all four together. */
+        const val ALL = 0x3A
 
         /**
-         * The glove does not tell how many motors it has, only which ones are switched on: with four, those two at the
-         * wrist are off. One with six looks the same when its wearer switches them off, and then acts the same.
+         * The motors that really run for [motors], by the rule of Glove::feedback in firmware/sensor/src/core/glove.cpp:
+         * for a [BACK] that is off, the left and the right one run together.
          */
-        fun isFour(enabled: Int) = enabled != 0 && enabled and (SIX xor FOUR) == 0
-
-        /** The motors the glove has, switched on or not. */
-        fun fitted(enabled: Int) = if (isFour(enabled)) FOUR else SIX
-
-        /** The motors that really run for [motors]: with four of them, the left and right one also take over for the wrist, as in the glove. */
         fun running(motors: Int, enabled: Int): Int {
-            if (!isFour(enabled)) return motors
-            val left = if (motors and WRIST_LEFT.mask != 0) FINGER_LEFT.mask else 0
-            val right = if (motors and WRIST_RIGHT.mask != 0) FINGER_RIGHT.mask else 0
-            return (motors or left or right) and enabled
+            val run = if (motors and BACK.mask and enabled.inv() != 0) motors or LEFT.mask or RIGHT.mask else motors
+            return run and enabled
         }
     }
 }
@@ -100,17 +99,16 @@ data class DeviceStatus(
     val batteryPercent: Int?,          // null = unknown / no battery
     val charging: Boolean,
     val sensorOk: Boolean,             // the thermal camera
-    val thermalOff: Boolean,           // the glove switched the thermal camera off: low battery
     val distanceOk: Boolean,
     val cameraOk: Boolean,
     val cameraOff: Boolean,            // the glove switched the camera off: low battery
     val displayOk: Boolean,
     val fuelGaugeOk: Boolean,
     val pattern: Int,                  // what the motors are playing right now
-    val vibrating: Boolean,            // all motors are warning about a danger
     val peakLeftC: Float,
     val peakRightC: Float,
     val coldestC: Float,
+    val hotSide: Direction,            // where the glove feels the hottest spot
     val triggerC: Float,
     val warningC: Float,
     val criticalC: Float,
@@ -119,16 +117,15 @@ data class DeviceStatus(
     val hotRight: Int,
     val nearCm: Int,                   // closer than this counts as near
     val motors: Int,                   // Motor masks that are switched on
-    val motorStrength: Int,            // upper limit, see GloveProtocol.STRENGTH_MAX
+    val motorStrength: Int,            // see GloveProtocol.STRENGTH_MAX
     val buzzer: Boolean,
     val sensorFirmware: String,
     val cameraFirmware: String?,
     val cameraFps: Int = 0,            // pictures it sends per second
 ) {
     val hottestC get() = maxOf(peakLeftC, peakRightC)
+    val levels get() = HeatLevels(triggerC, warningC, criticalC, coldC)
     val motorCount get() = Integer.bitCount(motors)
-    /** How many the glove has, also those that are switched off. */
-    val motorsFitted get() = Integer.bitCount(Motor.fitted(motors))
     val strengthPercent get() = Math.round(motorStrength * 100f / 255)
 }
 
@@ -140,7 +137,7 @@ data class Alert(
     /** The hottest spot, or the coldest one for [Severity.COLD]; means nothing for [Severity.SHARP]. */
     val maxTempC: Float,
     val timestampMillis: Long,
-    /** 32x24 frame in °C x100, row-major. Null until it has been fetched over Wi-Fi. */
+    /** 32x24 thermal image of that moment in °C x100, row-major; null for sharp objects and in lists. */
     val snapshot: ShortArray? = null,
     /** Only for [Severity.SHARP]: what it is and how far away, if known. */
     val hazard: Hazard? = null,

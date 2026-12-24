@@ -8,7 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class MotorTestTest {
-    private val waiting = MotorTest(Motor.FINGER_LEFT, Phase.WAITING)   // motor 4
+    private val waiting = MotorTest(Motor.LEFT, Phase.WAITING)   // motor 4
     private fun running(motor: Int) = TestResult(GloveProtocol.TEST_MOTOR, GloveProtocol.VERDICT_RUNNING, motor shl 8 or 200)
     private val finished = TestResult(GloveProtocol.TEST_MOTOR, GloveProtocol.VERDICT_LOOK)
     private val stopped = TestResult(GloveProtocol.TEST_MOTOR, 4, text = "why")
@@ -22,7 +22,7 @@ class MotorTestTest {
 
     @Test
     fun skipsTheMotorBeforeIt() {
-        assertEquals(waiting, waiting.after(running(1)).after(stopped).after(finished))
+        assertEquals(waiting, waiting.after(running(2)).after(stopped).after(finished))
         assertEquals(Phase.BUZZING, waiting.after(stopped).after(running(4)).phase)
     }
 

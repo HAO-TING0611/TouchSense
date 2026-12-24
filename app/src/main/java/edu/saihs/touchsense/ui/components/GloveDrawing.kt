@@ -221,10 +221,9 @@ private fun DrawScope.battery(pen: Pen, percent: Int?, fill: Color) {
     if (pen.looks(Part.BATTERY) == PartLook.BROKEN) strike(c, Offset(61f, 75f), 12f)
 }
 
-/** Where the motors are in the box. Left column at the wrist, right column at the fingers; the hand's left side is at the top. */
-private val BOX_SPOTS = Motor.entries.associateWith { Offset(if (it in Motor.WRIST) 187f else 252f, listOf(41f, 75f, 109f)[it.bit % 3]) }
-private val FOUR_BOX_SPOTS = mapOf(
-    Motor.FINGER_LEFT to Offset(209f, 41f), Motor.FINGER_MIDDLE to Offset(252f, 75f), Motor.FINGER_RIGHT to Offset(209f, 109f), Motor.WRIST_MIDDLE to Offset(187f, 75f),
+/** Where the motors are in the box; the hand's left side is at the top. */
+private val BOX_SPOTS = mapOf(
+    Motor.LEFT to Offset(209f, 41f), Motor.FRONT to Offset(252f, 75f), Motor.RIGHT to Offset(209f, 109f), Motor.BACK to Offset(187f, 75f),
 )
 
 private fun DrawScope.box(pen: Pen, motors: Int) {
@@ -232,7 +231,7 @@ private fun DrawScope.box(pen: Pen, motors: Int) {
     drawRoundRect(c, Offset(166f, 22f), Size(102f, 106f), CornerRadius(16f), PEN)
     drawRoundRect(pen.of(Part.DISPLAY), Offset(221f, 60f), Size(17f, 30f), CornerRadius(4f), pen.style(Part.DISPLAY))
     if (pen.looks(Part.DISPLAY) == PartLook.BROKEN) strike(pen.bad, Offset(229.5f, 75f), 9f)
-    for ((motor, at) in if (Motor.isFour(motors)) FOUR_BOX_SPOTS else BOX_SPOTS) {
+    for ((motor, at) in BOX_SPOTS) {
         if (motors and motor.mask != 0) drawCircle(c, 6.6f, at, style = PEN) else cross(c.copy(alpha = c.alpha * 0.6f), at, 4.4f, 2.2f)
     }
 }

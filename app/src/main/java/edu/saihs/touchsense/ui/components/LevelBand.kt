@@ -40,7 +40,9 @@ import edu.saihs.touchsense.ui.theme.Round
 import kotlin.math.roundToInt
 
 /** One stretch of the band. [limit]: the temperature at which it begins, or for the cold one ends. */
-private class Zone(val name: String, val limit: Float?, val from: Float, val to: Float, val ground: Color, val ink: Color)
+private class Zone(val name: String, val limit: Float?, val from: Float, val to: Float, val ground: Color, val ink: Color) {
+    val number = limit?.let { "${it.roundToInt()}°" }.orEmpty()
+}
 
 /** Every zone is at least this wide, in degrees, or its name would not fit. */
 private const val LEAST = 32f
@@ -63,7 +65,7 @@ fun LevelBand(coldC: Float, cautionC: Float, warningC: Float, criticalC: Float, 
         zone(Severity.CRITICAL, criticalC, criticalC, criticalC + 15),
     )
     val widths = zones.map { LEAST + (it.to - it.from).coerceAtLeast(0f) * 0.6f }
-    val said = zones.filter { it.limit != null }.map { stringResource(R.string.level_from, it.name, it.limit!!.roundToInt()) }.joinToString()
+    val said = zones.filter { it.limit != null }.map { stringResource(R.string.level_and_temp, it.name, it.limit!!.roundToInt()) }.joinToString()
     Column(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = said }) {
         if (value != null) {
             val at by animateFloatAsState(place(value, zones, widths), MaterialTheme.motionScheme.slowSpatialSpec(), label = "marker")
@@ -77,7 +79,7 @@ fun LevelBand(coldC: Float, cautionC: Float, warningC: Float, criticalC: Float, 
         BoxWithConstraints {
             val room = widths.map { maxWidth * (it / widths.sum()) - SIDE * 2 }
             val names = fitting(zones.map { it.name.split(' ') }, room, MaterialTheme.typography.labelSmall, 12f)
-            val numbers = fitting(zones.map { z -> listOf(z.limit?.let { "${it.roundToInt()}°" }.orEmpty()) }, room, MaterialTheme.typography.titleMedium, 17f)
+            val numbers = fitting(zones.map { listOf(it.number) }, room, MaterialTheme.typography.titleMedium, 17f)
             Row(Modifier.fillMaxWidth().clip(Round.info).height(IntrinsicSize.Min)) { zones.forEachIndexed { i, z ->
                 Column(
                     Modifier.weight(widths[i]).fillMaxHeight().background(z.ground).padding(horizontal = SIDE, vertical = 6.dp),
@@ -86,7 +88,7 @@ fun LevelBand(coldC: Float, cautionC: Float, warningC: Float, criticalC: Float, 
                     horizontalAlignment = if (i == 0) Alignment.End else Alignment.Start,
                 ) {
                     Text(z.name, style = names, color = z.ink, maxLines = 2, textAlign = if (i == 0) TextAlign.End else TextAlign.Start)
-                    Text(z.limit?.let { "${it.roundToInt()}°" }.orEmpty(), style = numbers, color = z.ink, maxLines = 1, softWrap = false)
+                    Text(z.number, style = numbers, color = z.ink, maxLines = 1, softWrap = false)
                 }
             } }
         }

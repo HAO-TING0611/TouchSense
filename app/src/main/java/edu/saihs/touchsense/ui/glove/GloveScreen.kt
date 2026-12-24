@@ -9,9 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -49,7 +46,7 @@ import edu.saihs.touchsense.ui.components.InfoRow
 import edu.saihs.touchsense.ui.components.MARGIN
 import edu.saihs.touchsense.ui.components.MainCard
 import edu.saihs.touchsense.ui.components.NoteRow
-import edu.saihs.touchsense.ui.components.rememberBeat
+import edu.saihs.touchsense.ui.components.SwitchRow
 import edu.saihs.touchsense.ui.theme.Sight
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -57,10 +54,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 
-class GloveViewModel(private val repo: DeviceRepository, live: LiveFusion) : ViewModel() {
+class GloveViewModel(private val repo: DeviceRepository, val state: StateFlow<GloveState>, live: LiveFusion) : ViewModel() {
     val calibration = live.calibration
-    val lens = Lens(calibration.calib.camera)
-    val state: StateFlow<GloveState> = repo.gloveState().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GloveState())
+    val lens = live.lens
     val distance: StateFlow<Distance?> = repo.distance
 
     /** Only the one that is shown is collected, and computed. */
@@ -72,15 +68,15 @@ class GloveViewModel(private val repo: DeviceRepository, live: LiveFusion) : Vie
 
     val showOnHome: StateFlow<Boolean> = repo.showPicture
     fun setShowOnHome(on: Boolean) = repo.setShowPicture(on)
-    fun reconnect() = repo.connect()
+    fun reconnect() = repo.start()
 }
 
 /** The ways to look at the glove's picture. [fusion]: drawn by [FusionRenderer]; null: the camera's picture with marks. */
 private enum class Kind(@param:StringRes val label: Int, @param:StringRes val text: Int, val fusion: FusionMode?) {
     MARKS(R.string.mode_marks, R.string.mode_marks_desc, null),
     OVERLAY(R.string.fusion_mode_overlay, R.string.mode_overlay_desc, FusionMode.OVERLAY),
-    THERMAL(R.string.fusion_mode_thermal, R.string.mode_thermal_desc, FusionMode.THERMAL),
-    DEPTH(R.string.fusion_mode_depth, R.string.mode_depth_desc, FusionMode.DEPTH),
+    THERMAL(R.string.part_thermal, R.string.mode_thermal_desc, FusionMode.THERMAL),
+    DEPTH(R.string.part_distance, R.string.mode_depth_desc, FusionMode.DEPTH),
 }
 
 /** The glove's picture as large as the phone allows, and all about it. [details]: also how old the data is and how long the phone worked on it. */
@@ -105,17 +101,14 @@ fun GloveScreen(vm: GloveViewModel, details: Boolean, onBack: () -> Unit, conten
                 NoteRow(stringResource(if (unreadable) R.string.calib_unreadable else R.string.calib_missing), stringResource(R.string.calib_missing_text)) { Beside { CalibrationSign(measured = false) } }
             }
             InfoCard {
-                g.status?.takeIf { g.connected }?.let { s ->
-                    feltNow(g, headline(g, null))?.let { felt ->
+                g.status?.let { s ->
+                    feltNow(g)?.let { felt ->
                         val (word, why) = told(felt, g, s.motorCount)
-                        NoteRow(word, why) { Beside { HandMap(felt.buzz, rememberBeat(felt.buzz), s.motors) } }
+                        NoteRow(word, why) { Beside { HandMap(felt.buzz, s.motors) } }
                     }
                 }
                 val showOnHome by vm.showOnHome.collectAsStateWithLifecycle()
-                InfoRow(Modifier.toggleable(showOnHome, role = Role.Switch, onValueChange = vm::setShowOnHome)) {
-                    Text(stringResource(R.string.show_on_home), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    Switch(showOnHome, null)
-                }
+                SwitchRow(stringResource(R.string.show_on_home), null, showOnHome, vm::setShowOnHome)
             }
         },
     )
@@ -133,7 +126,10 @@ private fun Marked(vm: GloveViewModel, g: GloveState, details: Boolean) {
 @Composable
 private fun Fused(vm: GloveViewModel, g: GloveState, mode: FusionMode, details: Boolean) {
     val video by vm.fused.collectAsStateWithLifecycle()
-    val picture = (video as? GloveVideo.Live)?.picture
+    val live = video as? GloveVideo.Live
+    val picture = live?.picture
+    // Read here and not in the update below: that only runs again when a value from here has changed.
+    val old = (live?.ageS ?: 0) > 0
     val context = LocalContext.current
     val canDraw = remember { context.getSystemService(ActivityManager::class.java).deviceConfigurationInfo.reqGlEsVersion >= 0x30000 }
     val renderer = remember { FusionRenderer(vm.calibration.calib, vm.lens.zoom) }
@@ -151,6 +147,7 @@ private fun Fused(vm: GloveViewModel, g: GloveState, mode: FusionMode, details: 
             update = { view ->
                 renderer.picture = it
                 renderer.mode = mode
+                renderer.old = old
                 view.requestRender()
             },
             modifier = Modifier.fillMaxSize().semantics { contentDescription = description },

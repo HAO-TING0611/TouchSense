@@ -1,9 +1,9 @@
 package edu.saihs.touchsense.scene
 
+import edu.saihs.touchsense.model.Box
 import edu.saihs.touchsense.model.Hazard
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.Thing
-import edu.saihs.touchsense.vision.Box
 
 /*
  * What is marked on one picture of the glove's camera, all three functions together. No Android classes here,
@@ -28,10 +28,6 @@ class Scene(
 ) {
     /** A sharp object is marked, as [target] or on its own. */
     val hazard: Hazard? get() = target?.hazard ?: sharp.firstOrNull()?.hazard
-
-    companion object {
-        val EMPTY = Scene(null, emptyList(), emptyList(), null)
-    }
 }
 
 /** The object the hand is reaching for. */

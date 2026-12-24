@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- device.xml holds the glove's Wi-Fi password: keep it on this phone. -->
-<full-backup-content>
-    <exclude domain="sharedpref" path="device.xml" />
-</full-backup-content>

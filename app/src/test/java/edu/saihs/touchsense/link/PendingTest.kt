@@ -1,5 +1,6 @@
 package edu.saihs.touchsense.link
 
+import edu.saihs.touchsense.model.Feature
 import edu.saihs.touchsense.model.GloveFunction
 import org.junit.Assert.assertEquals
 import org.junit.Test

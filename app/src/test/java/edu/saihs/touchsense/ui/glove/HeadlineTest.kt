@@ -2,6 +2,7 @@ package edu.saihs.touchsense.ui.glove
 
 import edu.saihs.touchsense.R
 import edu.saihs.touchsense.link.ConnectionState
+import edu.saihs.touchsense.model.Box
 import edu.saihs.touchsense.model.Direction
 import edu.saihs.touchsense.model.GloveFunction
 import edu.saihs.touchsense.model.Hazard
@@ -14,7 +15,6 @@ import edu.saihs.touchsense.scene.Scene
 import edu.saihs.touchsense.scene.SharpMark
 import edu.saihs.touchsense.scene.Target
 import edu.saihs.touchsense.ui.components.SampleData
-import edu.saihs.touchsense.vision.Box
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
@@ -33,7 +33,7 @@ class HeadlineTest {
 
     @Test
     fun allIsWell() {
-        val h = headline(glove(), Scene.EMPTY)
+        val h = headline(glove(), Scene(null, emptyList(), emptyList(), null))
         assertNull(h.severity)
         assertNull(h.sharp)
         assertEquals(34f, h.tempC!!, 0f)
@@ -57,15 +57,15 @@ class HeadlineTest {
     }
 
     @Test
-    fun theHandFeelsOnlyMotorsThatAreThere() {
+    fun theHandFeelsOnlyMotorsThatAreOn() {
         fun felt(pattern: Int, motors: Int) = glove(hot = 40f).let { g -> feltNow(g.copy(status = g.status!!.copy(pattern = pattern, motors = motors)), headline(g, null))!!.buzz.map { it.motors } }
-        val (left, right) = Motor.FINGER_LEFT.mask to Motor.FINGER_RIGHT.mask
-        assertEquals("low battery", listOf(left or right), felt(0x13, Motor.FOUR))
-        assertEquals("no recognition", listOf(left, Motor.WRIST_MIDDLE.mask, right), felt(0x11, Motor.FOUR))
-        assertEquals("warm on the left", listOf(left), felt(0x02, Motor.FOUR).distinct())
-        assertEquals("danger", setOf(Motor.FOUR), felt(0x20, Motor.FOUR).toSet())
-        assertEquals("one of the four is off", setOf(Motor.FOUR and right.inv()), felt(0x20, Motor.FOUR and right.inv()).toSet())
-        assertEquals("six stay as they are", listOf(Motor.WRIST_LEFT.mask, Motor.WRIST_MIDDLE.mask, Motor.WRIST_RIGHT.mask), felt(0x11, Motor.SIX))
+        val (left, right, back) = listOf(Motor.LEFT.mask, Motor.RIGHT.mask, Motor.BACK.mask)
+        assertEquals("low battery", listOf(left or right), felt(0x13, Motor.ALL).distinct())
+        assertEquals("no recognition", listOf(left, back, right), felt(0x11, Motor.ALL))
+        assertEquals("the same with the back one switched off", listOf(left, left or right, right), felt(0x11, Motor.ALL and back.inv()))
+        assertEquals("warm on the left", listOf(left), felt(0x02, Motor.ALL).distinct())
+        assertEquals("danger", setOf(Motor.ALL), felt(0x20, Motor.ALL).toSet())
+        assertEquals("one of the four is off", setOf(Motor.ALL and right.inv()), felt(0x20, Motor.ALL and right.inv()).toSet())
     }
 
     @Test

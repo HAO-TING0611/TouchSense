@@ -5,122 +5,6 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-/** The three independent feature switches (bits of STATUS `info_mode`). All are on after the glove starts. */
-object Feature {
-    const val SHARP = 0x01
-    const val THERMAL = 0x02
-    const val GRASP = 0x04
-}
-
-/** The glove's own state, 5 times a second (STATUS message). */
-data class GloveStatus(
-    val lifecycle: Int,
-    val features: Int,                 // Feature bits
-    val batteryPercent: Int?,          // null = unknown
-    val batteryStage: Int,             // 0 = normal; the glove switches parts off step by step below 20 %
-    val charging: Boolean,
-    val pattern: Int,                  // what the motors are playing right now
-    val streams: Int,                  // STREAM_ bits that are switched on
-    val errors: Int,                   // ERR_ bits
-    val firmware: String,
-) {
-    fun has(error: Int) = errors and error != 0
-
-    companion object {
-        const val PAT_DANGER = 0x20
-        const val ERR_TOF = 0x01
-        const val ERR_THERMAL = 0x02
-        const val ERR_FUEL_GAUGE = 0x08
-        const val ERR_OLED = 0x10
-        /** No recognition result for half a second: the glove can't warn about sharp objects. */
-        const val ERR_VISION_STALE = 0x80
-        const val STREAM_TOF = 0x01
-        const val STREAM_THERMAL = 0x02
-        /** From this stage (below 20 %) the glove keeps its camera off. */
-        const val STAGE_NO_CAMERA = 1
-        /** From this stage (below 10 %) the glove keeps its thermal camera off. */
-        const val STAGE_NO_THERMAL = 2
-    }
-}
-
-/** The camera board (XIAO), which also runs the Wi-Fi link. */
-data class CameraBoard(
-    val cameraOk: Boolean,
-    /** False when the sensor board (DevKit) stopped answering over the cable. */
-    val sensorBoardAlive: Boolean,
-    val firmware: String,
-    /** Pictures it sends per second. */
-    val fps: Int = 0,
-    /** How strongly it receives the phone; null when it doesn't know. */
-    val rssiDbm: Int? = null,
-)
-
-/** Everything known through the control connection, except the thermal image; empty while it is closed. */
-data class LinkState(
-    /** Connected, and the glove has sent something. */
-    val open: Boolean = false,
-    /** The glove speaks another protocol version: nothing it sends is used. */
-    val incompatible: Boolean = false,
-    val glove: GloveStatus? = null,
-    val camera: CameraBoard? = null,
-    /** The glove's settings by parameter id ([GloveProtocol] `P_...`); filled in just after connecting. */
-    val params: Map<Int, Int> = emptyMap(),
-    /** No thermal image for 2 seconds although the app asked for it. */
-    val thermalLate: Boolean = false,
-) {
-    /** The glove switched its camera off to save the battery. */
-    val cameraOff get() = glove != null && glove.batteryStage >= GloveStatus.STAGE_NO_CAMERA
-    /** The glove switched its thermal camera off to save the battery. */
-    val thermalOff get() = glove != null && glove.batteryStage >= GloveStatus.STAGE_NO_THERMAL
-    /** The thermal camera does not work, so the glove can't warn about heat or cold. */
-    val thermalBroken get() = !thermalOff && (thermalLate || glove?.has(GloveStatus.ERR_THERMAL) == true)
-}
-
-/** One 32x24 thermal image (°C x100, row-major) with the hottest and coldest spot in each half. */
-class Heat(val frame: ShortArray, private val usable: BooleanArray? = null) {
-    /** The image in °C, NaN where the camera has no reading. */
-    fun celsius() = FloatArray(PIXELS) { if (usable?.get(it) == false) Float.NaN else frame[it] / 100f }
-
-    val peakLeft: Int
-    val peakRight: Int
-    val coldLeft: Int
-    val coldRight: Int
-
-    init {
-        // Like the firmware, skip the single hottest and coldest pixel: one bad pixel must not count.
-        val hottest = frame.indices.maxBy { frame[it] }
-        val coldest = frame.indices.minBy { frame[it] }
-        val high = intArrayOf(Int.MIN_VALUE, Int.MIN_VALUE)
-        val low = intArrayOf(Int.MAX_VALUE, Int.MAX_VALUE)
-        for (i in frame.indices) {
-            val v = frame[i].toInt()
-            val half = if (i % WIDTH < WIDTH / 2) 0 else 1
-            if (i != hottest) high[half] = maxOf(high[half], v)
-            if (i != coldest) low[half] = minOf(low[half], v)
-        }
-        peakLeft = high[0]
-        peakRight = high[1]
-        coldLeft = low[0]
-        coldRight = low[1]
-    }
-
-    val peak get() = maxOf(peakLeft, peakRight)
-    val cold get() = minOf(coldLeft, coldRight)
-
-    /** Pixels at or above [level] (°C x100) in the left and right half. */
-    fun hotPixels(level: Int): Pair<Int, Int> {
-        var left = 0
-        var right = 0
-        frame.forEachIndexed { i, v -> if (v >= level) { if (i % WIDTH < WIDTH / 2) left++ else right++ } }
-        return left to right
-    }
-
-    companion object {
-        const val WIDTH = 32
-        const val PIXELS = 32 * 24
-    }
-}
-
 /**
  * The distance sensor's 8x8 zones in mm (row-major, 0 = nothing measured), as the glove sent them, and the nearest
  * object without the table: how far it is, and on which side of the middle of the hand (not of the sensor).
@@ -136,8 +20,8 @@ class DistanceFilter {
     private val last = intArrayOf(NONE, NONE, NONE)
     private var at = 0
     private var direction = Direction.AHEAD
-    /** The middle of the object in mm from the middle of the hand, smoothed, negative = left; null without an object. */
-    private var middle: Float? = null
+    /** How far beside the middle of the hand the object is ([offCenter]), smoothed; null without an object. */
+    private var beside: Float? = null
 
     fun next(zones: IntArray): Distance {
         val mm = withoutTable(zones)
@@ -150,20 +34,16 @@ class DistanceFilter {
         last[at] = nearest
         at = (at + 1) % last.size
         if (nearest == NONE) {
-            middle = null
+            beside = null
         } else {
             val own = sameObject(mm, ((if (low) HALF else 0) until ZONES).first { mm[it] == nearest })
-            var sum = 0f
-            for (i in own) sum += TOF_X_MM + mm[i] * ACROSS[i % WIDTH]
-            val now = sum / own.size
-            val x = middle?.let { it + 0.25f * (now - it) } ?: now
-            middle = x
-            // A little slack keeps it from jumping back and forth at the borders.
-            direction = when {
-                x < (if (direction == Direction.LEFT) SLACK_MM - SIDE_MM else -SIDE_MM) -> Direction.LEFT
-                x > (if (direction == Direction.RIGHT) SIDE_MM - SLACK_MM else SIDE_MM) -> Direction.RIGHT
-                else -> Direction.AHEAD
-            }
+            fun place(zone: Int) = TOF_X_MM + mm[zone] * ACROSS[zone % WIDTH]
+            // Below a bottle a row of the table may be just as far away. It must not make the bottle as wide as the table.
+            val ends = own.filter { low || it < HALF }.map(::place)
+            val now = offCenter(own.map(::place).sum() / own.size, ends.min(), ends.max())
+            val x = beside?.let { it + 0.25f * (now - it) } ?: now
+            beside = x
+            direction = sideOf(x, direction)
         }
         return Distance(zones, last.sorted()[1].takeIf { it != NONE }, direction)
     }
@@ -254,11 +134,12 @@ class DistanceFilter {
         private const val REACH_MM = 800
         /**
          * Where the sensor sits, from the middle of the hand, and how far it is turned (negative = left). The firmware calls
-         * the angle provisional: when TOF_YAW_DEG changes in sense.h, change it here, too.
+         * the angle provisional: when TOF_YAW_DEG changes in sense.h, change it here, too. The thermal camera sits right
+         * below the sensor.
          */
-        private const val TOF_X_MM = -36f
+        const val TOF_X_MM = -36f
         private const val TOF_YAW_DEG = -1f
-        /** An object counts as left or right when its middle is farther than this from the middle of the hand. */
+        /** An object counts as left or right when its middle is farther than this from the middle of the hand. A wide one: [offCenter]. */
         private const val SIDE_MM = 35f
         private const val SLACK_MM = 8f
         /** One zone is 5.625 degrees wide. */
@@ -267,5 +148,28 @@ class DistanceFilter {
         private val SLOPE = FloatArray(16) { tan((it * 0.5f - 3.5f) * ZONE_RAD) }
         /** The slope of the ray through the middle of every column, with the turn of the sensor. */
         private val ACROSS = FloatArray(WIDTH) { tan((it - 3.5f) * ZONE_RAD + TOF_YAW_DEG * 0.0174533f) }
+
+        /**
+         * Where something counts for [sideOf], in mm from the middle of the hand (negative = left): its [mean] place and
+         * both ends. The sensors sit beside the middle of the hand, so of a wall in front they see more on the left, and its
+         * middle is there, too. Therefore something wider than the strip that counts as ahead loses what it has more
+         * than that: it is only left or right when all of it lies on that side of the middle of the hand.
+         */
+        fun offCenter(mean: Float, from: Float, to: Float): Float {
+            val extra = (to - from) / 2 - SIDE_MM
+            if (extra <= 0) return mean
+            // Of a wall that is only a little oblique, most zones that are equally near lie at one end, and so does the mean.
+            val middle = (from + to) / 2
+            val x = if (abs(middle) < abs(mean)) middle else mean
+            return if (x < 0) minOf(0f, x + extra) else maxOf(0f, x - extra)
+        }
+
+        /** The side of something [x] mm right of the middle of the hand, see [offCenter]; [was]: the side it was on before. */
+        fun sideOf(x: Float, was: Direction): Direction = when {
+            // A little slack keeps it from jumping back and forth at the borders.
+            x < (if (was == Direction.LEFT) SLACK_MM - SIDE_MM else -SIDE_MM) -> Direction.LEFT
+            x > (if (was == Direction.RIGHT) SIDE_MM - SLACK_MM else SIDE_MM) -> Direction.RIGHT
+            else -> Direction.AHEAD
+        }
     }
 }

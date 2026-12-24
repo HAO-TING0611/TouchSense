@@ -1,17 +1,19 @@
 package edu.saihs.touchsense.ui.developer
 
 import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import edu.saihs.touchsense.R
 import edu.saihs.touchsense.link.ConnectionState
 import edu.saihs.touchsense.link.DeviceRepository
 import edu.saihs.touchsense.link.Distance
+import edu.saihs.touchsense.link.GloveLink
 import edu.saihs.touchsense.link.GloveProtocol
-import edu.saihs.touchsense.link.LiveFrame
+import edu.saihs.touchsense.link.Heat
+import edu.saihs.touchsense.link.LinkProblem
 import edu.saihs.touchsense.model.DeviceStatus
 import edu.saihs.touchsense.model.Motor
-import edu.saihs.touchsense.ui.detail.FRAME_H
-import edu.saihs.touchsense.ui.detail.FRAME_W
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,89 +26,66 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** What a page says in place of the thermal image or its temperatures. */
+@StringRes
+internal fun whyNoImage(linked: Boolean, problem: LinkProblem?): Int =
+    if (!linked) R.string.connect_to_view else problem?.textRes ?: R.string.sensor_waiting
+
 // ---------------------------------------------------------------- Sensor view
 
-/** Why there is no live picture; null while streaming (or waiting for the first frame). */
-enum class SensorProblem { NOT_CONNECTED }
-
+/** What the sensor view shows: the newest images of both sensors. */
 data class SensorViewState(
-    val problem: SensorProblem? = null,
-    /** 32x24 frame in °C x100; kept while paused or after a failed request. */
-    val frame: ShortArray? = null,
-    val minC: Float = 0f,
-    val maxC: Float = 0f,
-    val avgC: Float = 0f,
-    val centerC: Float = 0f,
+    val linked: Boolean = true,
+    /** The thermal image; stays while paused, and when no new one comes. */
+    val heat: Heat? = null,
+    /** When it came, on the elapsed-realtime clock; 0 when none came for a while. */
+    val cameMs: Long = 0,
     val fps: Float = 0f,
-    val paused: Boolean = false,
     val distance: Distance? = null,
+    /** Why no image comes, if known. */
+    val problem: LinkProblem? = null,
+    val paused: Boolean = false,
 ) {
-    override fun equals(other: Any?) = other is SensorViewState && problem == other.problem &&
-        frame === other.frame && fps == other.fps && paused == other.paused && distance === other.distance
+    /** In °C x100. */
+    val frame = heat?.frame
+    val minC = frame?.min().toCelsius()
+    val maxC = frame?.max().toCelsius()
+    val avgC = frame?.average().toCelsius()
+    val centerC = frame?.let { f -> CENTER.map { f[it] }.average() }.toCelsius()
 
-    override fun hashCode() = System.identityHashCode(frame)
-}
-
-/** Shows each thermal frame the glove sends while the page is on screen. */
-class SensorViewModel(private val repo: DeviceRepository) : ViewModel() {
-    private val paused = MutableStateFlow(false)
-
-    private val stream = flow {
-        var s = SensorViewState()
-        var lastAt = 0L
-        while (true) {
-            if (paused.value) {
-                delay(200)
-                continue
-            }
-            when (val r = repo.liveFrame()) {
-                is LiveFrame.Ok -> {
-                    val now = SystemClock.elapsedRealtime()
-                    val instant = if (lastAt > 0) 1000f / (now - lastAt).coerceAtLeast(1) else 0f
-                    lastAt = now
-                    s = s.copy(problem = null, distance = repo.distance.value, fps = if (s.fps == 0f) instant else s.fps * 0.8f + instant * 0.2f)
-                        .withFrame(r.frame)
-                    emit(s)
-                }
-                LiveFrame.Failed -> {
-                    lastAt = 0
-                    s = s.copy(problem = null, distance = repo.distance.value, fps = 0f)
-                    emit(s)
-                    delay(RETRY_MS)
-                }
-                LiveFrame.NotConnected -> {
-                    lastAt = 0
-                    s = SensorViewState(problem = SensorProblem.NOT_CONNECTED)
-                    emit(s)
-                    delay(RETRY_MS)
-                }
-            }
+    /** After something new came. Another thermal image also counts for [fps]. */
+    fun next(linked: Boolean, heat: Heat?, distance: Distance?, nowMs: Long): SensorViewState = when {
+        !linked -> SensorViewState(linked = false)
+        heat == null -> copy(linked = true, distance = distance, fps = 0f, cameMs = 0)
+        heat === this.heat -> copy(linked = true, distance = distance)
+        else -> {
+            val ms = (nowMs - cameMs).coerceAtLeast(1)
+            // The time a page was paused or away is not the time between two images: the rate begins anew.
+            val rate = if (cameMs == 0L || ms > GloveLink.THERMAL_LATE_MS) 0f else 1000f / ms
+            copy(linked = true, heat = heat, cameMs = nowMs, distance = distance, fps = if (fps == 0f || rate == 0f) rate else fps * 0.8f + rate * 0.2f)
         }
-    }
-
-    val state: StateFlow<SensorViewState> = combine(stream, paused) { s, p -> s.copy(paused = p) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), SensorViewState())
-
-    fun togglePause() {
-        paused.value = !paused.value
-    }
-
-    private fun SensorViewState.withFrame(frame: ShortArray): SensorViewState {
-        var lo = Int.MAX_VALUE
-        var hi = Int.MIN_VALUE
-        var sum = 0L
-        for (v in frame) {
-            lo = minOf(lo, v.toInt()); hi = maxOf(hi, v.toInt()); sum += v
-        }
-        val cx = FRAME_W / 2
-        val cy = FRAME_H / 2
-        val center = (frame[(cy - 1) * FRAME_W + cx - 1] + frame[(cy - 1) * FRAME_W + cx] +
-            frame[cy * FRAME_W + cx - 1] + frame[cy * FRAME_W + cx]) / 4f
-        return copy(frame = frame, minC = lo / 100f, maxC = hi / 100f, avgC = sum / frame.size / 100f, centerC = center / 100f)
     }
 
     private companion object {
-        const val RETRY_MS = 1_000L
+        /** The four pixels in the middle. */
+        val CENTER = listOf(Heat.HEIGHT / 2 - 1, Heat.HEIGHT / 2).flatMap { y -> listOf(y * Heat.WIDTH + Heat.WIDTH / 2 - 1, y * Heat.WIDTH + Heat.WIDTH / 2) }
+
+        fun Number?.toCelsius() = (this?.toFloat() ?: 0f) / 100f
+    }
+}
+
+/** Shows what the two sensors of the glove send while the page is on screen. */
+class SensorViewModel(repo: DeviceRepository) : ViewModel() {
+    private val paused = MutableStateFlow(false)
+    private var newest = SensorViewState()
+
+    val state: StateFlow<SensorViewState> = combine(repo.connection, repo.thermal, repo.distance, repo.problem, paused) { connection, heat, distance, problem, paused ->
+        if (!paused) newest = newest.next(connection == ConnectionState.Connected, heat, distance, SystemClock.elapsedRealtime()).copy(problem = problem)
+        newest.copy(paused = paused)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), SensorViewState())
+
+    fun togglePause() {
+        paused.value = !paused.value
     }
 }
 
@@ -116,36 +95,34 @@ class SensorViewModel(private val repo: DeviceRepository) : ViewModel() {
 data class Sample(val atMs: Long, val peakLeftC: Float, val peakRightC: Float)
 
 data class LiveDataState(
-    val connection: ConnectionState = ConnectionState.Disconnected,
+    val linked: Boolean = false,
     val status: DeviceStatus? = null,
+    /** Why there are no temperatures, if known. */
+    val problem: LinkProblem? = null,
     /** Readings from the last [LiveDataViewModel.WINDOW_MS], oldest first. */
     val samples: List<Sample> = emptyList(),
-    val nowMs: Long = 0,
 )
 
-/** Samples the live status twice a second into a rolling one-minute history. */
-class LiveDataViewModel(private val repo: DeviceRepository) : ViewModel() {
-    val state: StateFlow<LiveDataState> = flow {
-        val samples = ArrayDeque<Sample>()
-        var lastSampleAt = 0L
+class LiveDataViewModel(repo: DeviceRepository) : ViewModel() {
+    /** Samples the live status twice a second into a rolling one-minute history. */
+    private val history = flow {
+        var samples = emptyList<Sample>()
         while (true) {
             val now = SystemClock.elapsedRealtime()
-            val connection = repo.connection.value
-            val st = repo.status.value.takeIf { connection == ConnectionState.Connected }
-            if (st != null && st.sensorOk && now - lastSampleAt >= SAMPLE_MS) {
-                samples.addLast(Sample(now, st.peakLeftC, st.peakRightC))
-                lastSampleAt = now
-            }
-            while (samples.isNotEmpty() && samples.first().atMs < now - WINDOW_MS) samples.removeFirst()
-            emit(LiveDataState(connection, st, samples.toList(), now))
-            delay(TICK_MS)   // ticks faster than samples so the chart scrolls smoothly
+            samples = samples.filter { it.atMs >= now - WINDOW_MS }
+            repo.status.value?.takeIf { it.sensorOk }?.let { samples = samples + Sample(now, it.peakLeftC, it.peakRightC) }
+            emit(samples)
+            delay(SAMPLE_MS)
         }
+    }
+
+    val state: StateFlow<LiveDataState> = combine(repo.connection, repo.status, repo.problem, history) { connection, status, problem, samples ->
+        LiveDataState(connection == ConnectionState.Connected, status, problem, samples)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), LiveDataState())
 
     companion object {
         const val WINDOW_MS = 60_000L
-        const val SAMPLE_MS = 500L
-        const val TICK_MS = 100L
+        private const val SAMPLE_MS = 500L
     }
 }
 

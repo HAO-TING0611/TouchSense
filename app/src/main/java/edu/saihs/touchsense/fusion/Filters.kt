@@ -3,6 +3,9 @@ package edu.saihs.touchsense.fusion
 import kotlin.math.abs
 import kotlin.math.max
 
+/** The median of the first [n] values, which are sorted. Of an even number it is the middle between the two in the middle. */
+internal fun FloatArray.medianOfSorted(n: Int = size) = if (n % 2 == 1) this[n / 2] else (this[n / 2 - 1] + this[n / 2]) / 2f
+
 /**
  * One Kalman filter per distance zone (state = distance). The glove sends no sigma, so the noise is a fixed model:
  * σ = max(4 mm, 1.5 % of the distance), and the distance may change by 150 mm a second. A reading more than
@@ -68,7 +71,7 @@ internal class TofFilter(
                 }
                 if (n == 0) continue
                 around.sort(0, n)
-                out[i] = if (n % 2 == 1) around[n / 2] else (around[n / 2 - 1] + around[n / 2]) / 2f
+                out[i] = around.medianOfSorted(n)
             }
             return Zones(out, BooleanArray(N) { !bad[it] })
         }
@@ -115,9 +118,9 @@ internal class ThermalFilter(private val alpha: Float = 0.5f, private val resetC
                 }
                 out = next
             }
-            val known = out.filter { !it.isNaN() }.sorted()
-            if (known.isNotEmpty() && known.size < out.size) {
-                val median = if (known.size % 2 == 1) known[known.size / 2] else (known[known.size / 2 - 1] + known[known.size / 2]) / 2f
+            val known = out.count { !it.isNaN() }
+            if (known in 1 until out.size) {
+                val median = out.sortedArray().medianOfSorted(known)     // NaN comes last
                 for (i in out.indices) if (out[i].isNaN()) out[i] = median
             }
             return out

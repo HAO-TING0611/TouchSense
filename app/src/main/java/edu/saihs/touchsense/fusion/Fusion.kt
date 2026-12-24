@@ -15,15 +15,13 @@ enum class FusionMode {
     THERMAL,
     /** Distance (log scale, 80 mm red to 4 m blue); borrowed depth is paler. */
     DEPTH,
-    /** The camera picture alone. */
-    RGB,
 }
 
 /** The settings of the PC version (pipeline.py, Options) that the app uses too, with the same defaults. */
 class FusionOptions(
     /** Neighbouring zones whose depths differ by more than this ratio are two surfaces. */
     val edgeRatio: Double = 1.2,
-    /** Three zones in a row are one slope when the second difference of 1/Z is within this share (0 = never). */
+    /** Three zones in a row are one slope when the second difference of 1/Z is within this share. */
     val planar: Double = 0.15,
     /** Depth spreads between low-resolution pixels whose brightness differs by no more than this. */
     val tauFill: Float = 8f,
@@ -35,13 +33,10 @@ class FusionOptions(
     val farMm: Float = 4000f,
     /** The same without a distance sensor: what is within reach has to be in the right place. */
     val reachMm: Float = 500f,
-    val occlusion: Boolean = true,
     val occlusionTolerance: Double = 0.15,
     /** Thermal pixels that blend two surfaces take the temperature of the same surface nearby. */
     val unmix: Boolean = true,
     val mixedWeight: Float = 0.05f,
-    /** Arrival times minus the calibrated delays give the sample times. */
-    val timeComp: Boolean = true,
     /** Old distance and thermal samples are turned by what the camera did since. */
     val motionComp: Boolean = true,
     /** Color starts this far from the surrounding temperature and is full at [alphaHiC]. */
@@ -51,7 +46,10 @@ class FusionOptions(
     /** A thermal image this old starts to fade; at [fadeEndS] it is gone. */
     val fadeStartS: Double = 0.5,
     val fadeEndS: Double = 2.0,
-)
+) {
+    /** [sigmaDepth] in steps of the depth code. */
+    val sigmaDepthCodes get() = sigmaDepth / (ln(ThermalMap.CODE_FAR_MM.toDouble() / ThermalMap.CODE_NEAR_MM) / 255.0)
+}
 
 /**
  * What the processor works out for one camera picture; the graphics chip does the rest per pixel
@@ -79,9 +77,6 @@ class FusionFrame internal constructor(
     val points: FloatArray? = null,
 ) {
     val hasThermal get() = !ambientC.isNaN()
-
-    /** σ of the depth term in steps of the depth code. */
-    val sigmaDepthCodes get() = options.sigmaDepth / (ln(6000.0 / 30.0) / 255.0)
 }
 
 /**
@@ -94,15 +89,15 @@ class FusionFrame internal constructor(
  */
 class Fusion(
     val calib: FusionCalib, val width: Int = 640, val height: Int = 480, val options: FusionOptions = FusionOptions(),
-    shifts: ShiftEstimator? = null,
 ) {
     val lowW = width / LOW_SCALE
     val lowH = height / LOW_SCALE
     private val kLow = calib.camera.intrinsics(lowW, lowH)
     private val xn = DoubleArray(lowW) { (it - kLow[2]) / kLow[0] }
     private val yn = DoubleArray(lowH) { (it - kLow[3]) / kLow[1] }
+    private val blurRows = IntArray(width * height)
     private val undistort = if (calib.camera.distorted) Images.Undistort(calib.camera, width, height) else null
-    private val shifts = shifts ?: PhaseCorrelation(lowW, lowH)
+    private val shifts = PhaseCorrelation(lowW, lowH)
     private val track = MotionTrack(kLow[0], kLow[1])
     private val tofFilter = TofFilter()
     private val thermalFilter = ThermalFilter()
@@ -123,7 +118,8 @@ class Fusion(
         require(width % LOW_SCALE == 0 && height % LOW_SCALE == 0 && lowW >= 8 && lowH >= 6) { "picture size $width x $height" }
     }
 
-    private fun sampleTime(kind: String, t: Double) = if (options.timeComp) t - calib.latency(kind) else t
+    /** When a sample was taken that arrived at [t]. */
+    private fun sampleTime(kind: String, t: Double) = t - calib.latency(kind)
 
     /** [mm]: the 64 zones, row by row, 0 = nothing measured. */
     fun pushTof(mm: IntArray, t: Double) {
@@ -143,26 +139,22 @@ class Fusion(
         thermals.addLast(ThermalSample(sampleTime("thermal", t), thermalFilter.update(celsius)))
     }
 
+    /** The thermal camera stopped: an old image says nothing about what is hot now. */
+    fun forgetThermal() = thermals.clear()
+
     /**
      * [gray]: the camera picture's brightness (0-255), [width] x [height], row by row, as the lens delivers it.
      * [t]: when it arrived.
      */
     fun render(gray: ByteArray, t: Double): FusionFrame {
-        val guide = Images.blur(undistort?.apply(gray) ?: gray, width, height)
-        return fuse(guide, Images.shrink(guide, width, height, LOW_SCALE), t)
-    }
-
-    /** A camera picture that is not shown: only follows the camera's motion. [lumLow]: its low-resolution brightness. */
-    internal fun follow(lumLow: ByteArray, t: Double) {
-        track.add(sampleTime("rgb", t), shifts.next(FloatArray(lumLow.size) { (lumLow[it].toInt() and 0xFF).toFloat() }))
-    }
-
-    private fun fuse(guide: ByteArray, lumLow: ByteArray, t: Double): FusionFrame {
         val o = options
         val cells = lowW * lowH
+        val guide = Images.blur(undistort?.apply(gray) ?: gray, width, height, blurRows)
+        val lumLow = Images.shrink(guide, width, height, LOW_SCALE)
+        follow(lumLow, t)
+
         // 1. The newest distance and thermal samples that are not younger than the picture
         val tCam = sampleTime("rgb", t)
-        follow(lumLow, t)
         val tof = tofs.lastOrNull { it.t <= tCam + 1e-6 } ?: tofs.firstOrNull()
         val thermal = thermals.lastOrNull { it.t <= tCam + 1e-6 } ?: thermals.firstOrNull()
 
@@ -194,7 +186,7 @@ class Fusion(
         // 7-8. The thermal image on the low-resolution picture, hidden and mixed pixels
         val (yaw, pitch) = track.turned(thermal.t)
         val motion = if (o.motionComp) Geometry.rotation(yaw, pitch) else null                           // the frame now -> then
-        val reg = ThermalMap.register(calib.thermal, thermal.frame, inv, xn, yn, lowW, lowH, motion, if (tof == null) o.reachMm else o.farMm, o.occlusion, o.occlusionTolerance)
+        val reg = ThermalMap.register(calib.thermal, thermal.frame, inv, xn, yn, lowW, lowH, motion, if (tof == null) o.reachMm else o.farMm, o.occlusionTolerance)
         val weight = FloatArray(cells) { if (!reg.visible[it]) 0f else if (reg.mixed[it]) o.mixedWeight else 1f }
         val temp = FloatArray(cells) { if (reg.visible[it]) reg.temp[it] else 0f }
         if (o.unmix && reg.mixed.any { it }) {
@@ -215,7 +207,7 @@ class Fusion(
         //    surroundings, or noise would turn into colors. An old thermal image fades; so does one from before
         //    a turn of more than 2 thermal pixels when the turn is not compensated.
         val sorted = thermal.frame.sortedArray()
-        val ambient = if (sorted.size % 2 == 1) sorted[sorted.size / 2] else (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2f
+        val ambient = sorted.medianOfSorted()
         val age = tCam - thermal.t
         var fade = (1 - (age - o.fadeStartS) / (o.fadeEndS - o.fadeStartS)).coerceIn(0.0, 1.0)
         if (!o.motionComp) fade *= (1 - (Math.toDegrees(hypot(yaw, pitch)) / Geometry.CELL_DEG - 2) / 4).coerceIn(0.35, 1.0)
@@ -226,16 +218,17 @@ class Fusion(
         return frame
     }
 
+    /** A camera picture that is not shown: only follows the camera's motion. [lumLow]: its low-resolution brightness. */
+    internal fun follow(lumLow: ByteArray, t: Double) {
+        track.add(sampleTime("rgb", t), shifts.next(FloatArray(lumLow.size) { (lumLow[it].toInt() and 0xFF).toFloat() }))
+    }
+
     private fun points(zones: TofFilter.Zones, motion: DoubleArray?): FloatArray {
-        val tof = calib.tof
         val out = FloatArray(ZONES * 3)
         val p = DoubleArray(3)
         for (i in 0 until ZONES) {
             if (!zones.measured[i]) continue
-            val z = zones.z[i].toDouble()
-            Geometry.apply(tof.r, (i % 8 - tof.cx) / tof.fx * z, (i / 8 - tof.cy) / tof.fy * z, z, p)
-            for (k in 0..2) p[k] += tof.t[k]
-            if (motion != null) p.copyOf().let { Geometry.apply(motion, it[0], it[1], it[2], p) }
+            Geometry.tofPoint(calib.tof, (i % 8).toDouble(), (i / 8).toDouble(), zones.z[i].toDouble(), motion, p)
             if (p[2] > 1) for (k in 0..2) out[i * 3 + k] = p[k].toFloat()
         }
         return out

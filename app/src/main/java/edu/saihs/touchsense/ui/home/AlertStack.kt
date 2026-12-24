@@ -71,6 +71,8 @@ import edu.saihs.touchsense.ui.components.PullUp
 import edu.saihs.touchsense.ui.components.SectionHead
 import edu.saihs.touchsense.ui.components.Signs
 import edu.saihs.touchsense.ui.components.TextAction
+import edu.saihs.touchsense.ui.components.rememberDateTexts
+import edu.saihs.touchsense.ui.components.rememberToday
 import edu.saihs.touchsense.ui.theme.Round
 import edu.saihs.touchsense.ui.theme.Sight
 import kotlin.math.max
@@ -114,6 +116,8 @@ fun AlertStack(
     }
     val folded = alerts.size > 1 && !spread
     val c = MaterialTheme.colorScheme
+    val words = rememberDateTexts()
+    val today = rememberToday()
 
     Column(Modifier.onPlaced { start = it.positionInParent().y.roundToInt() }, horizontalAlignment = Alignment.CenterHorizontally) {
         SectionHead(stringResource(R.string.alerts), Modifier.heightIn(min = 48.dp)) {
@@ -131,7 +135,7 @@ fun AlertStack(
                             else -> Modifier.clearAndSetSemantics {}
                         }
                         AlertRow(
-                            alert, { if (folded) unfold() else { onSeen(); onAlertClick(alert) } },
+                            alert, words, today, { if (folded) unfold() else { onSeen(); onAlertClick(alert) } },
                             said.sheet(i, rows.lastIndex, if (i < layers) layers else 0, c, { min(depths[i].value, layers - 1f) }, { open.value }),
                         )
                     }
