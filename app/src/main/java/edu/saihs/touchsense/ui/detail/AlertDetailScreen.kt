@@ -17,9 +17,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import edu.saihs.touchsense.R
 import edu.saihs.touchsense.model.Alert
+import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.buzzOf
-import edu.saihs.touchsense.ui.components.ALL_MOTORS
 import edu.saihs.touchsense.ui.components.BackLine
 import edu.saihs.touchsense.ui.components.CardPage
 import edu.saihs.touchsense.ui.components.HandMap
@@ -39,9 +39,9 @@ import edu.saihs.touchsense.ui.theme.AppTheme
 import edu.saihs.touchsense.ui.theme.TouchSenseTheme
 import kotlin.math.roundToInt
 
-/** One alert: what it was, where, when, and what the hand felt. */
+/** One alert: what it was, where, when, and what the hand felt. [motors]: the ones the glove has (Motor masks). */
 @Composable
-fun AlertDetailScreen(alert: Alert?, onBack: () -> Unit = {}, onDelete: () -> Unit = {}, contentPadding: PaddingValues = PaddingValues()) {
+fun AlertDetailScreen(alert: Alert?, motors: Int = Motor.SIX, onBack: () -> Unit = {}, onDelete: () -> Unit = {}, contentPadding: PaddingValues = PaddingValues()) {
     val word = alert?.let { stringResource(it.severity.labelRes) }
     CardPage(
         contentPadding,
@@ -72,7 +72,7 @@ fun AlertDetailScreen(alert: Alert?, onBack: () -> Unit = {}, onDelete: () -> Un
             if (alert != null) InfoCard {
                 NoteRow(fullTimestamp(alert.timestampMillis, rememberDateTexts()), null) { Box(Modifier.width(50.dp), Alignment.Center) { Icon(Signs.clock, null, Modifier.size(24.dp)) } }
                 val buzz = remember(alert.severity) { buzzOf(alert.severity) }
-                NoteRow(stringResource(R.string.felt_then), stringResource(codeOf(alert.severity))) { HandMap(buzz, rememberBeat(buzz), ALL_MOTORS) }
+                NoteRow(stringResource(R.string.felt_then), stringResource(codeOf(alert.severity))) { HandMap(buzz, rememberBeat(buzz), motors) }
             }
         },
     )

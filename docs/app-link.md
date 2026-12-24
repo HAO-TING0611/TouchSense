@@ -33,9 +33,9 @@ part, settings). The content follows what the glove can really do; how it looks 
 | Nearest object and its side, distance grid | `0x02` distance image, up to 15 a second. The app repeats the firmware's filter (`NavFilter` with `dropTable`: no table, side measured from the middle of the hand) because the glove does not send the result: change both together. After a second without images it says "Waiting for a reading", never that nothing is near |
 | Alert levels | Parameters `TEMP_HOT_WARN`, `TEMP_HOT_STRONG` and `TEMP_COLD`, stored on the glove (defaults 50, 60 and 5 °C) |
 | Critical level | Only in the app (default 90): the glove has two heat levels. It decides the color, the alert history and the notification |
-| Vibration: six motors, strength, buzzer | Parameters `MOTOR_ENABLE_MASK`, `MOTOR_MAX_DUTY`, `BUZZER_ENABLE`. The glove refuses to switch the last motor off |
+| Vibration: four or six motors, strength, buzzer | Parameters `MOTOR_ENABLE_MASK`, `MOTOR_MAX_DUTY`, `BUZZER_ENABLE`. The glove refuses to switch the last motor off. More under [Four or six motors](#four-or-six-motors) |
 | Grasp assist: near distance | Parameter `DIST_ALERT`. The pulses are fastest from here on; it is also the distance warning below 10 % battery |
-| What the motors do now, as a hand with six dots | `pattern_id` in STATUS. `model/Feel.kt` holds the rhythms of `firmware/sensor/src/core/vocab.cpp`: change both together |
+| What the motors do now, as a hand with a dot for each motor | `pattern_id` in STATUS. `model/Feel.kt` holds the rhythms of `firmware/sensor/src/core/vocab.cpp`: change both together |
 | Glove: the model with its parts | `0x01` STATUS (thermal camera, distance sensor, fuel gauge, display) and `0x41` HEARTBEAT (camera, pictures a second). More under [The glove as a model](#the-glove-as-a-model) |
 | Test motors one by one, test one motor, hardware check | `0x26` TEST_RUN and `0x08` TEST_RESULT. The glove writes the result texts, in Chinese |
 | Alerts and notifications | `0x05` EVENT. Hot and cold objects are saved with the next thermal image, sharp ones with their kind and distance; the time is the phone's. Sharp objects and warning and critical heat send a notification. The same kind of sharp object counts again after 10 quiet seconds |
@@ -80,6 +80,20 @@ glove, too.
   outlines as lines with round ends. A thread of its own draws, and only when something changes: at rest it draws
   nothing. When the graphics chip cannot do it, a flat drawing takes its place.
 - Measured on the emulator only: 60 pictures a second while it moves.
+
+## Four or six motors
+
+The glove does not say how many motors it has. The app reads it from `MOTOR_ENABLE_MASK`: when the left and right motor
+at the wrist (ERM1 and ERM3) are both off, it draws the four motors of `V2_輕量版`: left ERM4, front ERM5, right ERM6,
+back ERM2. The firmware uses the same rule and lets ERM4 and ERM6 take over what those two would do.
+
+- **A glove with four motors** still set to six (`0x3F`): switch the left and right one at the wrist off under
+  **Glove > Vibration**. From then on the app shows four.
+- **A glove with six motors** whose wearer switches these two off looks like one with four. **Glove > Vibration** then
+  has a line "Does the glove have six motors?" that switches both on again. While the wearer is still in that sheet, it
+  keeps showing six, so that no switch moves under the finger.
+- The app remembers the last mask, so an old alert shows the right glove without a link, too. It does not know which
+  motors the glove had at the time of the alert.
 
 ## Look
 

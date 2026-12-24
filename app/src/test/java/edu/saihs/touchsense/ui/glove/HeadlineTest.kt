@@ -5,6 +5,7 @@ import edu.saihs.touchsense.link.ConnectionState
 import edu.saihs.touchsense.model.Direction
 import edu.saihs.touchsense.model.GloveFunction
 import edu.saihs.touchsense.model.Hazard
+import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.SharpState
 import edu.saihs.touchsense.model.SharpStatus
@@ -53,6 +54,18 @@ class HeadlineTest {
         assertEquals("nobody knows", R.string.distance_late, whereNearest(free.copy(distanceLate = true)))
         assertEquals(R.string.no_distance, whereNearest(free.copy(status = calm.copy(distanceOk = false), distanceLate = true)))
         assertEquals(Direction.LEFT.labelRes, whereNearest(free.copy(nearestCm = 23, direction = Direction.LEFT)))
+    }
+
+    @Test
+    fun theHandFeelsOnlyMotorsThatAreThere() {
+        fun felt(pattern: Int, motors: Int) = glove(hot = 40f).let { g -> feltNow(g.copy(status = g.status!!.copy(pattern = pattern, motors = motors)), headline(g, null))!!.buzz.map { it.motors } }
+        val (left, right) = Motor.FINGER_LEFT.mask to Motor.FINGER_RIGHT.mask
+        assertEquals("low battery", listOf(left or right), felt(0x13, Motor.FOUR))
+        assertEquals("no recognition", listOf(left, Motor.WRIST_MIDDLE.mask, right), felt(0x11, Motor.FOUR))
+        assertEquals("warm on the left", listOf(left), felt(0x02, Motor.FOUR).distinct())
+        assertEquals("danger", setOf(Motor.FOUR), felt(0x20, Motor.FOUR).toSet())
+        assertEquals("one of the four is off", setOf(Motor.FOUR and right.inv()), felt(0x20, Motor.FOUR and right.inv()).toSet())
+        assertEquals("six stay as they are", listOf(Motor.WRIST_LEFT.mask, Motor.WRIST_MIDDLE.mask, Motor.WRIST_RIGHT.mask), felt(0x11, Motor.SIX))
     }
 
     @Test

@@ -33,6 +33,7 @@ import edu.saihs.touchsense.link.GloveProtocol
 import edu.saihs.touchsense.link.SavedDevice
 import edu.saihs.touchsense.link.Signal
 import edu.saihs.touchsense.model.Buzz
+import edu.saihs.touchsense.model.DeviceStatus
 import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.model.SharpState
 import edu.saihs.touchsense.ui.components.CardPage
@@ -174,7 +175,7 @@ private fun GloveModelCard(g: GloveState, signal: Signal?, faults: List<Fault>, 
         // Without the graphics chip there is still the flat drawing.
         if (loaded != null) GloveDrawing(
             { p -> if (!g.connected) PartLook.UNKNOWN else faults.firstOrNull { it.part == p }?.let { if (it.broken) PartLook.BROKEN else PartLook.RESTING } ?: PartLook.FINE },
-            g.status?.batteryPercent, g.status?.motors, Modifier.padding(horizontal = 12.dp),
+            g.status?.batteryPercent, g.status?.motors ?: Motor.fitted(g.motors), Modifier.padding(horizontal = 12.dp),
         )
         head()
         if (chosen != null) Text(
@@ -251,9 +252,9 @@ private fun notesOn(part: Part, g: GloveState, signal: Signal?): List<Note> {
             } to stringResource(R.string.function_sharp),
         )
         Part.MOTORS -> listOfNotNull(
-            (if (s.motorCount == Motor.entries.size) stringResource(R.string.fact_all_on) else stringResource(R.string.fact_some_off, Motor.entries.size - s.motorCount)) to stringResource(R.string.part_motors),
+            (if (s.motorCount == s.motorsFitted) stringResource(R.string.fact_all_on) else stringResource(R.string.fact_some_off, s.motorsFitted - s.motorCount)) to stringResource(R.string.part_motors),
             stringResource(R.string.battery_percent, s.strengthPercent) to stringResource(R.string.strength),
-            feltNow(g, headline(g, null))?.let { running(it.buzz) },
+            feltNow(g, headline(g, null))?.let { running(it.buzz, s) },
         )
         Part.BOARD -> listOfNotNull(
             s.sensorFirmware to stringResource(R.string.fact_sensor_firmware), s.cameraFirmware?.let { it to stringResource(R.string.fact_camera_firmware) },
@@ -268,15 +269,19 @@ private fun notesOn(part: Part, g: GloveState, signal: Signal?): List<Note> {
     }
 }
 
+private val SIDES = listOf(R.string.fact_left, R.string.fact_middle, R.string.fact_right)
+
 /** Which motors run now, in a word short enough to stand beside them. */
 @Composable
-private fun running(buzz: List<Buzz>): Pair<String, String> {
+private fun running(buzz: List<Buzz>, s: DeviceStatus): Pair<String, String> {
     val on = Motor.entries.filter { m -> buzz.any { it.motors and m.mask != 0 } }
     if (on.isEmpty()) return stringResource(R.string.fact_still) to stringResource(R.string.fact_now)
-    val sides = on.map { it.bit % 3 }.distinct()
+    val four = Motor.isFour(s.motors)
+    // With six, the two of one side are one place: the model has one motor there.
+    val places = on.map { m -> if (four && m == Motor.FINGER_MIDDLE) R.string.fact_front else if (four && m == Motor.WRIST_MIDDLE) R.string.fact_back else SIDES[m.bit % 3] }.distinct()
     val word = when {
-        sides.size == 1 -> stringResource(listOf(R.string.fact_left, R.string.fact_middle, R.string.fact_right)[sides[0]])
-        on.size == Motor.entries.size -> stringResource(R.string.fact_all)
+        places.size == 1 -> stringResource(places[0])
+        on.size == s.motorsFitted -> stringResource(R.string.fact_all)
         else -> stringResource(R.string.fact_count, on.size)
     }
     return word to stringResource(R.string.fact_running)

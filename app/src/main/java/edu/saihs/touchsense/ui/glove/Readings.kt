@@ -17,6 +17,7 @@ import edu.saihs.touchsense.model.Direction
 import edu.saihs.touchsense.model.Feel
 import edu.saihs.touchsense.model.Felt
 import edu.saihs.touchsense.model.GloveFunction
+import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.feltOf
 import edu.saihs.touchsense.ui.components.Number
@@ -99,13 +100,15 @@ private fun meaning(h: Headline, s: DeviceStatus, g: GloveState): Pair<String, S
 fun feltNow(g: GloveState, h: Headline): Felt? = g.status?.let { s ->
     val warm = when { abs(s.peakLeftC - s.peakRightC) < 2 -> Direction.AHEAD; s.peakLeftC > s.peakRightC -> Direction.LEFT; else -> Direction.RIGHT }
     feltOf(s.pattern, h.severity, g.direction, g.nearestCm, s.nearCm, warm, distanceOnly = s.thermalOff)
+        .let { f -> f.copy(buzz = f.buzz.map { it.copy(motors = Motor.running(it.motors, s.motors)) }) }
 }
 
 /** What the vibration is, and what it means. [motors]: how many are switched on. */
 @Composable
 fun told(f: Felt, g: GloveState, motors: Int): Pair<String, String?> {
+    val four = Motor.isFour(g.status?.motors ?: 0)
     @Composable fun say(word: Int, why: Int?) = stringResource(word) to why?.let { stringResource(it) }
-    val side = when (g.direction) { Direction.LEFT -> R.string.feel_left; Direction.AHEAD -> R.string.feel_middle; Direction.RIGHT -> R.string.feel_right }
+    val side = when (g.direction) { Direction.LEFT -> R.string.feel_left; Direction.AHEAD -> if (four) R.string.feel_front else R.string.feel_middle; Direction.RIGHT -> R.string.feel_right }
     return when (f.feel) {
         Feel.STILL -> say(R.string.feel_still, when {
             g.functions?.isEmpty() == true -> R.string.feel_still_off
@@ -114,15 +117,15 @@ fun told(f: Felt, g: GloveState, motors: Int): Pair<String, String?> {
         })
         Feel.GUIDE -> say(side, R.string.feel_closer)
         Feel.GUIDE_UNKNOWN -> say(side, R.string.feel_unknown)
-        Feel.WARMTH -> say(R.string.feel_warmth, R.string.feel_warmth_why)
+        Feel.WARMTH -> say(if (four) R.string.feel_warmth_four else R.string.feel_warmth, R.string.feel_warmth_why)
         Feel.DANGER -> (if (motors == 6) stringResource(R.string.feel_all) else stringResource(R.string.feel_some, motors)) to stringResource(codeOf(f.danger))
-        Feel.TOO_CLOSE -> say(R.string.feel_wrist, R.string.feel_too_close)
-        Feel.CLEARED -> say(R.string.feel_cleared, R.string.feel_cleared_why)
+        Feel.TOO_CLOSE -> say(if (four) R.string.feel_wrist_four else R.string.feel_wrist, R.string.feel_too_close)
+        Feel.CLEARED -> say(R.string.feel_cleared, if (four) R.string.feel_cleared_why_four else R.string.feel_cleared_why)
         Feel.SWITCHED -> say(R.string.feel_switched, R.string.feel_switched_why)
-        Feel.NO_RECOGNITION -> say(R.string.feel_no_recognition, R.string.feel_no_recognition_why)
-        Feel.BATTERY -> say(R.string.feel_battery, R.string.feel_battery_why)
-        Feel.SHUTDOWN -> say(R.string.feel_shutdown, R.string.feel_shutdown_why)
-        Feel.FAULT -> say(R.string.feel_fault, R.string.feel_fault_why)
+        Feel.NO_RECOGNITION -> say(R.string.feel_no_recognition, if (four) R.string.feel_no_recognition_why_four else R.string.feel_no_recognition_why)
+        Feel.BATTERY -> say(R.string.feel_battery, if (four) R.string.feel_battery_why_four else R.string.feel_battery_why)
+        Feel.SHUTDOWN -> say(R.string.feel_shutdown, if (four) R.string.feel_shutdown_why_four else R.string.feel_shutdown_why)
+        Feel.FAULT -> say(R.string.feel_fault, if (four) R.string.feel_fault_why_four else R.string.feel_fault_why)
         Feel.TEST -> say(R.string.feel_test, null)
     }
 }

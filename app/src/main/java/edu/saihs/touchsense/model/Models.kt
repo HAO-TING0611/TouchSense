@@ -59,7 +59,10 @@ enum class Direction(@param:StringRes val labelRes: Int) {
 /** The glove functions that can be switched on Home. */
 enum class GloveFunction { TEMPERATURE, GRASP, SHARP }
 
-/** The six vibration motors; [bit] is the glove's motor number minus one. Seen on the back of a right hand. */
+/**
+ * The vibration motors; [bit] is the glove's motor number minus one. Seen on the back of a right hand. A glove with four
+ * of them has no [WRIST_LEFT] and [WRIST_RIGHT]; the others sit left, in front, right and towards the wrist.
+ */
 enum class Motor(val bit: Int) {
     WRIST_LEFT(0), WRIST_MIDDLE(1), WRIST_RIGHT(2), FINGER_LEFT(3), FINGER_MIDDLE(4), FINGER_RIGHT(5);
 
@@ -68,6 +71,27 @@ enum class Motor(val bit: Int) {
     companion object {
         val FINGERS = listOf(FINGER_LEFT, FINGER_MIDDLE, FINGER_RIGHT)
         val WRIST = listOf(WRIST_LEFT, WRIST_MIDDLE, WRIST_RIGHT)
+
+        /** All motors of a glove with six, and of one with four, as masks. */
+        const val SIX = 0x3F
+        const val FOUR = 0x3A
+
+        /**
+         * The glove does not tell how many motors it has, only which ones are switched on: with four, those two at the
+         * wrist are off. One with six looks the same when its wearer switches them off, and then acts the same.
+         */
+        fun isFour(enabled: Int) = enabled != 0 && enabled and (SIX xor FOUR) == 0
+
+        /** The motors the glove has, switched on or not. */
+        fun fitted(enabled: Int) = if (isFour(enabled)) FOUR else SIX
+
+        /** The motors that really run for [motors]: with four of them, the left and right one also take over for the wrist, as in the glove. */
+        fun running(motors: Int, enabled: Int): Int {
+            if (!isFour(enabled)) return motors
+            val left = if (motors and WRIST_LEFT.mask != 0) FINGER_LEFT.mask else 0
+            val right = if (motors and WRIST_RIGHT.mask != 0) FINGER_RIGHT.mask else 0
+            return (motors or left or right) and enabled
+        }
     }
 }
 
@@ -103,6 +127,8 @@ data class DeviceStatus(
 ) {
     val hottestC get() = maxOf(peakLeftC, peakRightC)
     val motorCount get() = Integer.bitCount(motors)
+    /** How many the glove has, also those that are switched off. */
+    val motorsFitted get() = Integer.bitCount(Motor.fitted(motors))
     val strengthPercent get() = Math.round(motorStrength * 100f / 255)
 }
 

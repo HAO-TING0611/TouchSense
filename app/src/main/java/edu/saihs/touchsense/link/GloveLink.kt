@@ -234,7 +234,7 @@ class GloveLink {
         false
     }
 
-    /** Buzzes the six motors one after another. Sent only once, so it can't start twice. */
+    /** Buzzes the motors one after another. Sent only once, so it can't start twice. */
     suspend fun testMotors(): Boolean {
         val reply = withTimeoutOrNull(TEST_WAIT_MS) {
             testReplies.onSubscription { startTest(GloveProtocol.TEST_MOTOR_SEQUENCE) }.first { it.item == GloveProtocol.TEST_MOTOR_SEQUENCE }

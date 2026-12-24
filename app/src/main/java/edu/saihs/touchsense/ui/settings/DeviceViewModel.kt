@@ -22,6 +22,7 @@ class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
     val status: StateFlow<DeviceStatus?> = repo.status
     val device: StateFlow<SavedDevice?> = repo.device
     val signal: StateFlow<Signal?> = repo.signal
+    val motors: StateFlow<Int> = repo.motors
 
     /** See [edu.saihs.touchsense.link.GloveLink]. */
     fun signalTrace(seconds: Int): List<Int?> = repo.signalTrace(seconds)
@@ -38,11 +39,13 @@ class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
     }
 
     fun setFunction(function: GloveFunction, on: Boolean) = command(null) { repo.setFunction(function, on) }
-    fun setMotor(motor: Motor, enabled: Boolean) = command(null) { repo.setMotorEnabled(motor, enabled) }
+    fun setMotor(motor: Motor, enabled: Boolean) = command(null) { repo.setMotorsEnabled(motor.mask, enabled) }
+    /** The two that a glove with four motors does not have. */
+    fun switchOnWristSides() = command(null) { repo.setMotorsEnabled(Motor.SIX xor Motor.FOUR, true) }
     fun setStrength(value: Int) = command(null) { repo.setMotorStrength(value) }
     fun setBuzzer(on: Boolean) = command(null) { repo.setBuzzer(on) }
     fun setNearDistance(cm: Int) = command(null) { repo.setNearDistance(cm) }
-    fun selfTest() = command(R.string.msg_testing_motors) { repo.testMotors() }
+    fun selfTest() = command(if (Motor.isFour(motors.value)) R.string.msg_testing_motors_four else R.string.msg_testing_motors) { repo.testMotors() }
     fun setLevels(caution: Float, warning: Float, critical: Float, cold: Float) =
         command(null) { repo.setLevels(caution, warning, critical, cold) }
 

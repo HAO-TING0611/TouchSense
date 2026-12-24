@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import edu.saihs.touchsense.R
 import edu.saihs.touchsense.link.ConnectionState
 import edu.saihs.touchsense.link.LinkProblem
+import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.ui.components.BatterySign
 import edu.saihs.touchsense.ui.components.GloveDrawing
 import edu.saihs.touchsense.ui.components.HandMap
@@ -117,7 +118,7 @@ fun FeltLine(g: GloveState, h: Headline) {
 fun OfflineCard(g: GloveState, onReconnect: () -> Unit) {
     val searching = g.connection == ConnectionState.Connecting
     MainCard {
-        QuietGlove(Modifier.fillMaxWidth().height(if (isWide()) 150.dp else 230.dp), searching = searching)
+        QuietGlove(Modifier.fillMaxWidth().height(if (isWide()) 150.dp else 230.dp), searching = searching, motors = Motor.fitted(g.motors))
         Column(Modifier.fillMaxWidth().padding(start = 22.dp, top = 8.dp, end = 22.dp, bottom = 22.dp), Arrangement.spacedBy(4.dp)) {
             Text(stringResource(if (searching) R.string.searching_title else R.string.offline_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             Text(stringResource(if (searching) R.string.searching_body else whyOffline(g)), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -128,7 +129,7 @@ fun OfflineCard(g: GloveState, onReconnect: () -> Unit) {
 
 /** The glove as a picture: pale while nobody hears from it. While the phone is [searching] for it, its parts light up in turn. */
 @Composable
-fun QuietGlove(modifier: Modifier = Modifier, alive: Boolean = false, searching: Boolean = false) {
+fun QuietGlove(modifier: Modifier = Modifier, alive: Boolean = false, searching: Boolean = false, motors: Int = Motor.SIX) {
     val loaded = rememberGloveModel()
     var failed by remember { mutableStateOf(false) }
     var step by remember { mutableIntStateOf(0) }
@@ -140,6 +141,6 @@ fun QuietGlove(modifier: Modifier = Modifier, alive: Boolean = false, searching:
             val colors = modelColors(alive).let { if (searching) it.copy(tone = MaterialTheme.colorScheme.primaryContainer) else it }
             val density = LocalDensity.current.density
             ModelView(model, { ModelScene(WHOLE_GLOVE, colors, density, lifted = lit?.let { mapOf(it to 1f) }.orEmpty()) }, { failed = true }, Modifier.fillMaxSize())
-        } else if (loaded != null) GloveDrawing({ if (alive || it == lit) PartLook.FINE else PartLook.UNKNOWN }, battery = null, motors = null)
+        } else if (loaded != null) GloveDrawing({ if (alive || it == lit) PartLook.FINE else PartLook.UNKNOWN }, battery = null, motors)
     }
 }

@@ -9,6 +9,7 @@ import edu.saihs.touchsense.link.LinkProblem
 import edu.saihs.touchsense.model.DeviceStatus
 import edu.saihs.touchsense.model.Direction
 import edu.saihs.touchsense.model.GloveFunction
+import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.SharpState
 import edu.saihs.touchsense.model.SharpStatus
@@ -50,6 +51,8 @@ data class GloveState(
     val last: LastLink? = null,
     /** No distances have come for a second. That must never read as "nothing is near". */
     val distanceLate: Boolean = false,
+    /** The motors that are switched on (Motor masks); without a link as the glove told last. */
+    val motors: Int = Motor.SIX,
 ) {
     val connected get() = connection == ConnectionState.Connected
 
@@ -60,12 +63,12 @@ data class GloveState(
 fun DeviceRepository.gloveState(): Flow<GloveState> {
     val signs = combine(connection.lately(), signal.map { it?.bars to (it?.weak == true) }.distinctUntilChanged(), lastLink, ::Triple)
     return combine(
-        combine(connection, status, problem, ::Triple), combine(functions, pendingFunctions, ::Pair), combine(sharp, sharp.lastingProblem(), ::Pair), distance, signs,
-    ) { (connection, status, problem), (functions, pending), (sharp, sharpProblem), distance, (lately, signal, last) ->
+        combine(connection, status, problem, ::Triple), combine(functions, pendingFunctions, motors, ::Triple), combine(sharp, sharp.lastingProblem(), ::Pair), distance, signs,
+    ) { (connection, status, problem), (functions, pending, motors), (sharp, sharpProblem), distance, (lately, signal, last) ->
         GloveState(
             connection, status, functions, sharp, sharpProblem,
             distance?.nearestMm?.let { (it / 10f).roundToInt() }?.takeIf { it <= GloveProtocol.NEAR_MAX_CM }, distance?.direction ?: Direction.AHEAD, problem, pending,
-            signal.first, signal.second, pausing = lately && connection != ConnectionState.Connected, last, distanceLate = distance == null,
+            signal.first, signal.second, pausing = lately && connection != ConnectionState.Connected, last, distanceLate = distance == null, motors,
         )
     }.scan(GloveState()) { before, now -> if (now.pausing && now.functions == null) now.copy(functions = before.functions) else now }.drop(1)
 }

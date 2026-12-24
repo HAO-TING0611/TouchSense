@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.stateIn
@@ -138,6 +139,11 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
     /** Live readings; null until the glove has sent its state, its settings and a first thermal image. */
     val status: StateFlow<DeviceStatus?> = combine(glove.state, glove.thermal, criticalC, ::toStatus)
         .stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** The motors that are switched on (Motor masks). Without a link as the glove told last, so that the app still draws the right glove. */
+    val motors: StateFlow<Int> = glove.state.mapNotNull { it.params[GloveProtocol.P_MOTOR_MASK] }.distinctUntilChanged()
+        .onEach { home.edit { putInt(KEY_MOTORS, it) } }
+        .stateIn(scope, SharingStarted.Eagerly, home.getInt(KEY_MOTORS, Motor.SIX))
 
     /** The functions switched on, null when unknown; a tap shows at once, before the glove confirms it. */
     val functions: StateFlow<Set<GloveFunction>?> = combine(glove.state, glove.wantedFeatures) { link, wanted ->
@@ -410,9 +416,9 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
         return true
     }
 
-    /** The glove refuses to switch the last motor off. */
-    suspend fun setMotorEnabled(motor: Motor, enabled: Boolean): Boolean =
-        glove.setParam(GloveProtocol.P_MOTOR_MASK) { if (enabled) it or motor.mask else it and motor.mask.inv() }
+    /** Switches [motors] (Motor masks) on or off. The glove refuses to switch the last one off. */
+    suspend fun setMotorsEnabled(motors: Int, enabled: Boolean): Boolean =
+        glove.setParam(GloveProtocol.P_MOTOR_MASK) { if (enabled) it or motors else it and motors.inv() }
 
     suspend fun setMotorStrength(value: Int): Boolean = glove.setParam(GloveProtocol.P_MOTOR_MAX) { value }
 
@@ -535,6 +541,7 @@ class DeviceRepository(context: Context, private val alertDao: AlertDao, private
         private const val KEY_CRITICAL = "critical_c"
         private const val KEY_PICTURE = "show_picture"
         private const val KEY_SEEN = "seen_alert"
+        private const val KEY_MOTORS = "motors"
         private const val DEFAULT_CRITICAL_C = 90f
         private const val FRAME_WAIT_MS = 2_000L
         /** Instead of the feature bits: the glove switched its camera off to save the battery. */

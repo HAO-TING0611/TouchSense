@@ -23,6 +23,31 @@ class FeelTest {
     }
 
     @Test
+    fun aGloveWithFourMotorsKeepsLeftAndRight() {
+        val four = Motor.WRIST_MIDDLE.mask or Motor.FINGERS.sumOf { it.mask }
+        assertEquals("the value for four motors in protocol/PROTOCOL.md", 0x3A, four)
+        assertEquals(four, Motor.FOUR)
+        assertEquals(Motor.entries.sumOf { it.mask }, Motor.SIX)
+        assertTrue(Motor.isFour(four) && !Motor.isFour(0x3F) && !Motor.isFour(0x3E) && !Motor.isFour(0))
+        assertEquals(four, Motor.running(0x3F, four))
+        assertEquals("battery: both sides", Motor.FINGER_LEFT.mask or Motor.FINGER_RIGHT.mask, Motor.running(Motor.WRIST_LEFT.mask or Motor.WRIST_RIGHT.mask, four))
+        assertEquals("six motors stay as they are", Motor.WRIST_LEFT.mask, Motor.running(Motor.WRIST_LEFT.mask, 0x3F))
+    }
+
+    @Test
+    fun aMotorThatIsSwitchedOffIsStillThere() {
+        for (off in listOf(Motor.FINGER_LEFT, Motor.FINGER_MIDDLE, Motor.FINGER_RIGHT, Motor.WRIST_MIDDLE)) assertEquals("$off", Motor.FOUR, Motor.fitted(Motor.FOUR and off.mask.inv()))
+        for (off in Motor.entries) assertEquals("$off", Motor.SIX, Motor.fitted(Motor.SIX and off.mask.inv()))
+        assertEquals("nobody knows", Motor.SIX, Motor.fitted(0))
+    }
+
+    @Test
+    fun theTwoAtTheWristBringSixBack() {
+        for (m in Motor.FINGERS + Motor.WRIST_MIDDLE) assertEquals(Motor.SIX, Motor.fitted(m.mask or (Motor.SIX xor Motor.FOUR)))
+        assertEquals(setOf(Motor.WRIST_LEFT, Motor.WRIST_RIGHT), Motor.entries.filter { (Motor.SIX xor Motor.FOUR) and it.mask != 0 }.toSet())
+    }
+
+    @Test
     fun theNearerTheFaster() {
         val pauses = listOf(60, 25, 10).map { guideBuzz(Direction.LEFT, it, nearCm = 15).offMs }
         assertEquals(pauses.sortedDescending(), pauses)

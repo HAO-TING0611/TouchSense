@@ -56,6 +56,7 @@ import edu.saihs.touchsense.TouchSenseApp
 import edu.saihs.touchsense.link.ConnectionState
 import edu.saihs.touchsense.link.DeviceRepository
 import edu.saihs.touchsense.link.TouchSenseService
+import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.ui.alerts.AlertsScreen
 import edu.saihs.touchsense.ui.alerts.AlertsViewModel
 import edu.saihs.touchsense.ui.components.BAR_SIZE
@@ -122,6 +123,7 @@ fun AppNavigation() {
     val device by deviceVm.device.collectAsStateWithLifecycle()
     val connection by deviceVm.connection.collectAsStateWithLifecycle()
     val status by deviceVm.status.collectAsStateWithLifecycle()
+    val motors by deviceVm.motors.collectAsStateWithLifecycle()
     val userDisconnected by deviceVm.userDisconnected.collectAsStateWithLifecycle()
     val online = connection == ConnectionState.Connected
 
@@ -281,7 +283,7 @@ fun AppNavigation() {
                     Page {
                         val repo = repository()
                         val alert by remember(key.alertId) { repo.alert(key.alertId) }.collectAsStateWithLifecycle(null)
-                        AlertDetailScreen(alert, back, onDelete = { back(); deviceVm.deleteAlert(key.alertId) }, contentPadding = pagePadding)
+                        AlertDetailScreen(alert, Motor.fitted(motors), back, onDelete = { back(); deviceVm.deleteAlert(key.alertId) }, contentPadding = pagePadding)
                     }
                 }
                 entry<GloveRoute> { key ->
@@ -308,7 +310,7 @@ fun AppNavigation() {
                     Page {
                         val vm = repoViewModel { HardwareCheckViewModel(it) }
                         val state by vm.state.collectAsStateWithLifecycle()
-                        HardwareCheckScreen(state, online, vm::start, vm::testMotor, back, pagePadding)
+                        HardwareCheckScreen(state, online, motors, vm::start, vm::testMotor, back, pagePadding)
                     }
                 }
             },
@@ -328,7 +330,7 @@ fun AppNavigation() {
     val close = { sheet = null }
     when (sheet) {
         SettingsSheet.VIBRATION -> VibrationSheet(
-            connection, status, deviceVm::setMotor, deviceVm::setStrength, deviceVm::setBuzzer, deviceVm::selfTest,
+            connection, status, motors, deviceVm::setMotor, deviceVm::switchOnWristSides, deviceVm::setStrength, deviceVm::setBuzzer, deviceVm::selfTest,
             onTestOne = { open(HardwareCheckRoute) }, onDismiss = close,
         )
         SettingsSheet.GRASP -> GraspSheet(connection, status, deviceVm::setNearDistance, onDismiss = close)

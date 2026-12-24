@@ -34,6 +34,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.ui.glove.Part
 import edu.saihs.touchsense.ui.theme.AppTheme
 
@@ -60,9 +61,9 @@ private val PEN = Stroke(2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 private val BOLD = Stroke(3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 private val DASHED = Stroke(2.2f, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.6f, 4f)))
 
-/** The whole glove; what does not work is marked at its place. [motors]: the ones switched on (Motor masks). */
+/** The whole glove; what does not work is marked at its place. [motors]: the ones switched on (Motor masks); the others are crossed out. */
 @Composable
-fun GloveDrawing(looks: (Part) -> PartLook, battery: Int?, motors: Int?, modifier: Modifier = Modifier) {
+fun GloveDrawing(looks: (Part) -> PartLook, battery: Int?, motors: Int, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
     val percentStyle = MaterialTheme.typography.titleMedium
     val c = MaterialTheme.colorScheme
@@ -220,15 +221,19 @@ private fun DrawScope.battery(pen: Pen, percent: Int?, fill: Color) {
     if (pen.looks(Part.BATTERY) == PartLook.BROKEN) strike(c, Offset(61f, 75f), 12f)
 }
 
-private fun DrawScope.box(pen: Pen, motors: Int?) {
+/** Where the motors are in the box. Left column at the wrist, right column at the fingers; the hand's left side is at the top. */
+private val BOX_SPOTS = Motor.entries.associateWith { Offset(if (it in Motor.WRIST) 187f else 252f, listOf(41f, 75f, 109f)[it.bit % 3]) }
+private val FOUR_BOX_SPOTS = mapOf(
+    Motor.FINGER_LEFT to Offset(209f, 41f), Motor.FINGER_MIDDLE to Offset(252f, 75f), Motor.FINGER_RIGHT to Offset(209f, 109f), Motor.WRIST_MIDDLE to Offset(187f, 75f),
+)
+
+private fun DrawScope.box(pen: Pen, motors: Int) {
     val c = pen.of(Part.MOTORS)
     drawRoundRect(c, Offset(166f, 22f), Size(102f, 106f), CornerRadius(16f), PEN)
     drawRoundRect(pen.of(Part.DISPLAY), Offset(221f, 60f), Size(17f, 30f), CornerRadius(4f), pen.style(Part.DISPLAY))
     if (pen.looks(Part.DISPLAY) == PartLook.BROKEN) strike(pen.bad, Offset(229.5f, 75f), 9f)
-    // Left column at the wrist, right column at the fingers; the hand's left side is at the top.
-    for (bit in 0 until 6) {
-        val at = Offset(if (bit < 3) 187f else 252f, listOf(41f, 75f, 109f)[bit % 3])
-        if (motors == null || motors and (1 shl bit) != 0) drawCircle(c, 6.6f, at, style = PEN) else cross(c.copy(alpha = c.alpha * 0.6f), at, 4.4f, 2.2f)
+    for ((motor, at) in if (Motor.isFour(motors)) FOUR_BOX_SPOTS else BOX_SPOTS) {
+        if (motors and motor.mask != 0) drawCircle(c, 6.6f, at, style = PEN) else cross(c.copy(alpha = c.alpha * 0.6f), at, 4.4f, 2.2f)
     }
 }
 

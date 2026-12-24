@@ -93,28 +93,30 @@ fun Rhythm(buzz: List<Buzz>, modifier: Modifier = Modifier, height: Dp = 10.dp, 
     }
 }
 
-/** Every motor, as Motor masks. */
-const val ALL_MOTORS = 0x3F
-
 /** Where the motors sit on the back of a right hand, in the units of [HAND]. */
 private val SPOTS = mapOf(
     Motor.FINGER_LEFT to Offset(25f, 33f), Motor.FINGER_MIDDLE to Offset(38f, 33f), Motor.FINGER_RIGHT to Offset(51f, 33f),
     Motor.WRIST_LEFT to Offset(25f, 47f), Motor.WRIST_MIDDLE to Offset(38f, 47f), Motor.WRIST_RIGHT to Offset(51f, 47f),
 )
+
+/** The same with four motors: front, left and right, and one towards the wrist. */
+private val FOUR_SPOTS = mapOf(
+    Motor.FINGER_MIDDLE to Offset(38f, 30.5f), Motor.FINGER_LEFT to Offset(22.5f, 41f), Motor.FINGER_RIGHT to Offset(53.5f, 41f), Motor.WRIST_MIDDLE to Offset(38f, 49.5f),
+)
 private val HAND = Size(63f, 59f)
 
 /**
- * The back of the hand with its six motors, fingers up. A motor that runs is filled, one that is only taking part in
- * [buzz] has a thick rim. [enabled]: the ones that are switched on (Motor masks); the others are crossed out.
+ * The back of the hand with its six or four motors, fingers up. A motor that runs is filled, one that is only taking
+ * part in [buzz] has a thick rim. [enabled]: the ones that are switched on (Motor masks); the others are crossed out.
  */
 @Composable
 fun HandMap(buzz: List<Buzz>, beat: Int, enabled: Int, modifier: Modifier = Modifier, width: Dp = 50.dp, color: Color = LocalContentColor.current) {
-    val part = buzz.fold(0) { m, b -> m or b.motors }
-    val now = if (beat == WHOLE) part else buzz.getOrNull(beat)?.motors ?: 0
+    val part = Motor.running(buzz.fold(0) { m, b -> m or b.motors }, enabled)
+    val now = if (beat == WHOLE) part else Motor.running(buzz.getOrNull(beat)?.motors ?: 0, enabled)
     Canvas(modifier.size(width, width * (HAND.height / HAND.width))) {
         scale(size.width / HAND.width, Offset.Zero) {
             hand(color)
-            for ((motor, at) in SPOTS) when {
+            for ((motor, at) in if (Motor.isFour(enabled)) FOUR_SPOTS else SPOTS) when {
                 enabled and motor.mask == 0 -> cross(color.copy(alpha = 0.6f), at, 2.6f, 1.8f)
                 now and motor.mask != 0 -> drawCircle(color, 5f, at)
                 part and motor.mask != 0 -> drawCircle(color, 4f, at, style = Stroke(2f))
@@ -124,16 +126,17 @@ fun HandMap(buzz: List<Buzz>, beat: Int, enabled: Int, modifier: Modifier = Modi
     }
 }
 
-/** The same hand, large, with a switch in the place of each motor. [enabled]: the ones that are on; the last one can't be switched off. */
+/** The same hand, large, with a switch in the place of each of its [four] or six motors. [enabled]: the ones that are on; the last one can't be switched off. */
 @Composable
-fun MotorSwitches(enabled: Int, canChange: Boolean, onChange: (Motor, Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun MotorSwitches(enabled: Int, four: Boolean, canChange: Boolean, onChange: (Motor, Boolean) -> Unit, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     val unit = 4.5.dp
     Box(modifier.size(unit * HAND.width, unit * HAND.height)) {
         Canvas(Modifier.fillMaxSize()) { scale(size.width / HAND.width, Offset.Zero) { hand(c.onSurface, 0.5f) } }
-        for ((motor, at) in SPOTS) {
+        for ((motor, at) in if (four) FOUR_SPOTS else SPOTS) {
             val on = enabled and motor.mask != 0
-            val name = stringResource(if (motor in Motor.FINGERS) R.string.fingertips else R.string.wrist) + " " + stringResource(placeName(motor))
+            val place = stringResource(placeName(motor, four))
+            val name = if (four) place else stringResource(if (motor in Motor.FINGERS) R.string.fingertips else R.string.wrist) + " " + place
             Box(
                 Modifier.offset(unit * at.x - 24.dp, unit * at.y - 24.dp).size(48.dp).clip(Round.press)
                     .toggleable(on, enabled = canChange && enabled != motor.mask, role = Role.Switch) { onChange(motor, it) }
@@ -145,8 +148,13 @@ fun MotorSwitches(enabled: Int, canChange: Boolean, onChange: (Motor, Boolean) -
     }
 }
 
+/** Where a motor is: with six of them in its row, at the fingertips or the wrist; with [four] on the hand. */
 @StringRes
-fun placeName(motor: Motor): Int = listOf(R.string.place_left, R.string.place_middle, R.string.place_right)[motor.bit % 3]
+fun placeName(motor: Motor, four: Boolean): Int = when {
+    four && motor == Motor.FINGER_MIDDLE -> R.string.place_front
+    four && motor == Motor.WRIST_MIDDLE -> R.string.place_back
+    else -> listOf(R.string.place_left, R.string.place_middle, R.string.place_right)[motor.bit % 3]
+}
 
 /** Four fingers and the thumb behind the box on the back of the hand. */
 private fun DrawScope.hand(line: Color, width: Float = 2.2f) {

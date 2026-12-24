@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -231,11 +232,12 @@ private fun patternName(pattern: Int) = when (pattern) {
 
 // ---------------------------------------------------------------- Hardware check
 
-/** Runs the glove's own check of every part. The parts are drawn as the results come in. */
+/** Runs the glove's own check of every part. The parts are drawn as the results come in. [motors]: the ones switched on (Motor masks). */
 @Composable
 fun HardwareCheckScreen(
     state: HardwareCheckState,
     connected: Boolean,
+    motors: Int,
     onStart: () -> Unit,
     onTestMotor: (Motor) -> Unit,
     onBack: () -> Unit,
@@ -245,7 +247,7 @@ fun HardwareCheckScreen(
     top = { BackLine(stringResource(R.string.hardware_check), onBack) },
     main = {
         MainCard {
-            GloveDrawing({ part -> CHECKS.firstOrNull { it.part == part }?.let { look(state.results[it.item]) } ?: PartLook.FINE }, null, null, Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
+            GloveDrawing({ part -> CHECKS.firstOrNull { it.part == part }?.let { look(state.results[it.item]) } ?: PartLook.FINE }, null, Motor.fitted(motors), Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
             Text(
                 when {
                     state.stopped -> stringResource(R.string.check_stopped)
@@ -260,7 +262,7 @@ fun HardwareCheckScreen(
     },
     more = {
         if (state.results.isNotEmpty() || state.running) InfoCard { for (check in CHECKS) CheckRow(check, state.results[check.item], state.running) }
-        MotorTestCard(state.motor, connected && !state.running, onTestMotor)
+        MotorTestCard(state.motor, Motor.isFour(motors), connected && !state.running, onTestMotor)
     },
 )
 
@@ -298,13 +300,15 @@ private fun CheckRow(check: Check, r: GloveProtocol.TestResult?, running: Boolea
 
 /** One button per motor, laid out like the hand. The numbers are the ones on the wiring. */
 @Composable
-private fun MotorTestCard(test: MotorTest, enabled: Boolean, onTest: (Motor) -> Unit) = InfoCard {
+private fun MotorTestCard(test: MotorTest, four: Boolean, enabled: Boolean, onTest: (Motor) -> Unit) = InfoCard {
     InfoRow {
         Column(Modifier.weight(1f).padding(vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.motor_test), style = MaterialTheme.typography.titleSmall)
-            for ((label, motors) in listOf(R.string.fingertips to Motor.FINGERS, R.string.wrist to Motor.WRIST)) {
-                Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (m in motors) MotorButton(m, test.busy && test.motor == m, enabled, Modifier.weight(1f)) { onTest(m) } }
+            for ((label, motors) in if (four) FOUR_ROWS else SIX_ROWS) {
+                if (label != null) Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (m in motors) if (m == null) Spacer(Modifier.weight(1f)) else MotorButton(m, four, test.busy && test.motor == m, enabled, Modifier.weight(1f)) { onTest(m) }
+                }
             }
             val name = test.motor?.let { stringResource(R.string.motor_number, it.bit + 1) }.orEmpty()
             Text(
@@ -321,8 +325,12 @@ private fun MotorTestCard(test: MotorTest, enabled: Boolean, onTest: (Motor) -> 
     }
 }
 
+private val SIX_ROWS = listOf(R.string.fingertips to Motor.FINGERS, R.string.wrist to Motor.WRIST)
+/** Null: no motor there. */
+private val FOUR_ROWS = listOf(null to listOf(null, Motor.FINGER_MIDDLE, null), null to listOf(Motor.FINGER_LEFT, null, Motor.FINGER_RIGHT), null to listOf(null, Motor.WRIST_MIDDLE, null))
+
 @Composable
-private fun MotorButton(motor: Motor, on: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun MotorButton(motor: Motor, four: Boolean, on: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Column(
         modifier.graphicsLayer { alpha = if (enabled) 1f else 0.6f }.clip(Round.press).background(if (on) c.primary else c.surfaceContainer)
@@ -330,7 +338,7 @@ private fun MotorButton(motor: Motor, on: Boolean, enabled: Boolean, modifier: M
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         val ink = if (on) c.onPrimary else c.onSurface
-        Text(stringResource(placeName(motor)), style = MaterialTheme.typography.labelLarge, color = ink)
+        Text(stringResource(placeName(motor, four)), style = MaterialTheme.typography.labelLarge, color = ink)
         Text(stringResource(R.string.motor_number, motor.bit + 1), style = MaterialTheme.typography.labelSmall, color = ink)
     }
 }

@@ -143,12 +143,17 @@ private fun Way(icon: ImageVector, title: Int, text: Int, onClick: () -> Unit) =
 
 // ---------------------------------------------------------------- Vibration
 
-/** The six motors as they sit on the hand, how strong they may get, and what every rhythm means. */
+/**
+ * The motors as they sit on the hand, how strong they may get, and what every rhythm means. [motors]: the ones switched
+ * on (Motor masks), also without a link.
+ */
 @Composable
 fun VibrationSheet(
     connection: ConnectionState,
     status: DeviceStatus?,
+    motors: Int,
     onSetMotor: (Motor, Boolean) -> Unit,
+    onWristSides: () -> Unit,
     onSetStrength: (Int) -> Unit,
     onSetBuzzer: (Boolean) -> Unit,
     onSelfTest: () -> Unit,
@@ -156,9 +161,15 @@ fun VibrationSheet(
     onDismiss: () -> Unit,
 ) {
     val connected = connection == ConnectionState.Connected && status != null
+    // A glove with six motors whose left and right one at the wrist are off looks like one with four. Whoever switches them
+    // off here still sees six until the sheet is closed: the switches must not move under the finger.
+    var seenSix by rememberSaveable { mutableStateOf(false) }
+    val looksFour = Motor.isFour(motors)
+    LaunchedEffect(connected, looksFour) { if (connected && !looksFour) seenSix = true }
+    val four = looksFour && !seenSix
     SheetFrame(stringResource(R.string.set_vibration), stringResource(if (connected) R.string.vibration_desc else R.string.connect_to_change), onDismiss) {
         MainCard {
-            MotorSwitches(status?.motors ?: 0, connected, onSetMotor, Modifier.align(Alignment.CenterHorizontally).padding(top = 14.dp))
+            MotorSwitches(status?.motors ?: 0, four, connected, onSetMotor, Modifier.align(Alignment.CenterHorizontally).padding(top = 14.dp))
             SettingSlider(
                 stringResource(R.string.strength), status?.motorStrength ?: GloveProtocol.STRENGTH_MAX,
                 GloveProtocol.STRENGTH_MIN..GloveProtocol.STRENGTH_MAX, connected,
@@ -173,6 +184,14 @@ fun VibrationSheet(
                     Text(stringResource(R.string.buzzer_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(checked = status?.buzzer ?: true, onCheckedChange = null, enabled = connected)
+            }
+            // The way back for a glove with six.
+            if (four && connected) InfoRow(onClick = onWristSides) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.six_motors), style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.six_motors_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(stringResource(R.string.six_motors_on), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = MARGIN), Arrangement.spacedBy(8.dp)) {
@@ -226,7 +245,7 @@ private fun SettingSlider(label: String, value: Int, range: IntRange, enabled: B
 @Composable
 fun GraspSheet(connection: ConnectionState, status: DeviceStatus?, onSetNear: (Int) -> Unit, onDismiss: () -> Unit) {
     val connected = connection == ConnectionState.Connected && status != null
-    SheetFrame(stringResource(R.string.set_grasp), stringResource(if (connected) R.string.grasp_desc else R.string.connect_to_change), onDismiss) {
+    SheetFrame(stringResource(R.string.set_grasp), stringResource(if (!connected) R.string.connect_to_change else if (Motor.isFour(status.motors)) R.string.grasp_desc_four else R.string.grasp_desc), onDismiss) {
         MainCard {
             SettingSlider(
                 stringResource(R.string.near_distance), status?.nearCm ?: 15,
