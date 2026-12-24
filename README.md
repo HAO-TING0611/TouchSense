@@ -70,7 +70,22 @@ App 連著模擬的手套，鏡頭裡的場景是電腦繪製的。
 
 ## 安裝 App
 
-需要 Android 16 以上的手機、USB 傳輸線，以及新版的 [Android Studio](https://developer.android.com/studio)。
+需要 Android 16 以上的手機。
+
+1. 用手機下載 **[TouchSense.apk](https://github.com/HAO-TING0611/TouchSense/releases/latest/download/TouchSense.apk)**（約 140 MB）。
+2. 下載完打開檔案。手機詢問時，允許這個瀏覽器安裝應用程式，再按「安裝」。
+3. 打開手套，在 App 按「開始連線」，同意加入手套的熱點 `TouchSense-XXXX`。
+
+   改過熱點密碼的話，先點「手機的熱點或同一個 Wi-Fi」，在「手套的熱點」填新密碼，再按「用熱點連線」。
+
+手機擋下安裝時，改用 USB：打開手機的 USB 偵錯，接上電腦，用 [adb](https://developer.android.com/tools/releases/platform-tools) 執行 `adb install TouchSense.apk`。Google 從 2027 年起會在全球[限制沒有登記的開發者](https://developer.android.com/developer-verification)，USB 安裝不受影響。
+
+各版本的已知問題寫在 [Releases](https://github.com/HAO-TING0611/TouchSense/releases)。
+
+<details>
+<summary>自己編譯</summary>
+
+需要 USB 傳輸線和新版的 [Android Studio](https://developer.android.com/studio)。
 
 1. 下載程式碼，或在這一頁按「Code → Download ZIP」再解壓縮：
 
@@ -80,7 +95,8 @@ App 連著模擬的手套，鏡頭裡的場景是電腦繪製的。
 
 2. 打開手機的 USB 偵錯：在「設定 → 關於手機」連點「版本號碼」七次，再到「開發人員選項」打開「USB 偵錯」。選單名稱會因廠牌不同。
 3. 手機接上電腦，用 Android Studio 開啟 `TouchSense` 資料夾，等它同步完成。
-4. 打開 Android Studio 的 Terminal，執行：
+4. 手機上已經有下載來的 App 時，先移除它。兩邊的簽章不同，不能直接更新。
+5. 打開 Android Studio 的 Terminal，執行：
 
    ```sh
    .\gradlew.bat :app:installRelease     # Windows
@@ -89,12 +105,9 @@ App 連著模擬的手套，鏡頭裡的場景是電腦繪製的。
 
    請裝 `release` 版。直接按 Run 裝的是 `debug` 版，辨識會慢很多。
 
-5. 打開手套，在 App 按「開始連線」，同意加入手套的熱點 `TouchSense-XXXX`。
+出現 `JAVA_HOME is not set` 時，把 `JAVA_HOME` 設成 Android Studio 內附的 JDK（安裝資料夾裡的 `jbr`）。Gradle 需要 JDK 17 以上。
 
-   改過熱點密碼的話，先點「手機的熱點或同一個 Wi-Fi」，在「手套的熱點」填新密碼，再按「用熱點連線」。
-
-> [!TIP]
-> 出現 `JAVA_HOME is not set` 時，把 `JAVA_HOME` 設成 Android Studio 內附的 JDK（安裝資料夾裡的 `jbr`）。Gradle 需要 JDK 17 以上。
+</details>
 
 ## 燒錄韌體
 
@@ -165,7 +178,7 @@ arduino-cli upload  --fqbn "esp32:esp32:XIAO_ESP32S3:PSRAM=opi" -p COM4 firmware
 python tools/fake_glove/fake_glove.py
 ```
 
-在 Android 模擬器打開 App，點「手機的熱點或同一個 Wi-Fi」，「手套的位址」填 `10.0.2.2`，按「用位址連線」。
+在 Android 16 以上的模擬器安裝 App（把 APK 拖進模擬器的視窗），打開後點「手機的熱點或同一個 Wi-Fi」，「手套的位址」填 `10.0.2.2`，按「用位址連線」。
 
 連上之後，在模擬手套的視窗輸入指令：`hot 62` 讓前方變燙，`img C:/photo.jpg` 讓相機看到一張照片。執行時會列出全部指令。
 
