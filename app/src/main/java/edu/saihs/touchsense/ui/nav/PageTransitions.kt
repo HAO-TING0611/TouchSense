@@ -10,8 +10,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideIn
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,9 +23,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
+import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.NavigationEvent
 
 /*
@@ -32,6 +36,7 @@ import androidx.navigationevent.NavigationEvent
  *  - forward: the new page slides in a little from the end while fading in; the old one
  *    slides a little toward the start and fades out first.
  *  - back: the same, mirrored.
+ *  - a page that was pulled up: the same from below, where the finger comes from.
  *  - predictive back: while the user drags, the current page shrinks toward the swipe edge
  *    with rounded corners and the previous page slides back in underneath.
  */
@@ -39,21 +44,26 @@ import androidx.navigationevent.NavigationEvent
 private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 private const val AXIS_MS = 450
 private const val FADE_OUT_MS = 150
-private const val SHIFT = 0.1f   // of the page width
+private const val SHIFT = 0.1f   // of the page
 
-private fun <T : Any> sharedAxisX(forward: Boolean): AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform = {
+private fun sharedAxis(forward: Boolean, vertical: Boolean = false): ContentTransform {
+    fun IntSize.shift(dir: Int) = if (vertical) IntOffset(0, (height * SHIFT * dir).toInt()) else IntOffset((width * SHIFT * dir).toInt(), 0)
     val dir = if (forward) 1 else -1
-    ContentTransform(
-        targetContentEnter = slideInHorizontally(tween(AXIS_MS, easing = Emphasized)) { (it * SHIFT * dir).toInt() } +
+    return ContentTransform(
+        targetContentEnter = slideIn(tween(AXIS_MS, easing = Emphasized)) { it.shift(dir) } +
             fadeIn(tween(AXIS_MS - FADE_OUT_MS, delayMillis = FADE_OUT_MS, easing = LinearEasing)),
-        initialContentExit = slideOutHorizontally(tween(AXIS_MS, easing = Emphasized)) { (-it * SHIFT * dir).toInt() } +
+        initialContentExit = slideOut(tween(AXIS_MS, easing = Emphasized)) { it.shift(-dir) } +
             fadeOut(tween(FADE_OUT_MS, easing = LinearEasing)),
     )
 }
 
-fun <T : Any> pushTransition() = sharedAxisX<T>(forward = true)
+fun <T : Any> pushTransition(): AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform = { sharedAxis(forward = true) }
 
-fun <T : Any> popTransition() = sharedAxisX<T>(forward = false)
+fun <T : Any> popTransition(): AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform = { sharedAxis(forward = false) }
+
+/** For a page that was pulled up: it comes from below and goes back there. */
+fun fromBelow(): Map<String, Any> =
+    NavDisplay.transitionSpec { sharedAxis(forward = true, vertical = true) } + NavDisplay.popTransitionSpec { sharedAxis(forward = false, vertical = true) }
 
 /** Driven by the back gesture's progress, so specs are linear in time. */
 fun <T : Any> predictivePopTransition(): AnimatedContentTransitionScope<Scene<T>>.(Int) -> ContentTransform = { edge ->
@@ -80,6 +90,6 @@ fun Page(content: @Composable () -> Unit) {
         Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.surfaceContainer),
+            .background(MaterialTheme.colorScheme.surface),
     ) { content() }
 }

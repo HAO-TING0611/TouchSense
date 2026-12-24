@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import edu.saihs.touchsense.ble.TouchSenseService
+import edu.saihs.touchsense.link.TouchSenseService
 import edu.saihs.touchsense.ui.nav.AppNavigation
 import edu.saihs.touchsense.ui.theme.TouchSenseTheme
 

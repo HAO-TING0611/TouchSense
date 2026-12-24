@@ -1,55 +1,41 @@
 package edu.saihs.touchsense.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
+/**
+ * How round something is tells what it is for. The larger the corner, the more important the card; only what a finger
+ * presses is round from end to end.
+ */
+object Round {
+    /** The one card of a page that matters most. */
+    val main = RoundedCornerShape(28.dp)
+    /** Everything beside it: lists, notes, settings. */
+    val info = RoundedCornerShape(16.dp)
+    /** Words and signs on a picture. */
+    val label = RoundedCornerShape(8.dp)
+    val press = CircleShape
+}
+
 private val TouchSenseShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    extraSmall = Round.label, small = Round.label, medium = Round.info, large = Round.info, extraLarge = Round.main,
 )
 
-/**
- * Material 3 Expressive theme. By default the colors follow the phone's
- * wallpaper (Material You dynamic color, always available since minSdk is 36).
- * Pass `dynamicColor = false` (e.g. in previews) for the fixed TouchSense teal.
- * The heat ramp (caution / warning / critical) never changes with the wallpaper.
- */
+/** The app's own colors, letters and shapes; they don't follow the phone's wallpaper. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun TouchSenseTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
-    content: @Composable () -> Unit,
-) {
-    val context = LocalContext.current
-    val colorScheme = when {
-        dynamicColor && darkTheme -> dynamicDarkColorScheme(context)
-        dynamicColor -> dynamicLightColorScheme(context)
-        darkTheme -> DarkColors
-        else -> LightColors
-    }
-    val baseExtended = if (darkTheme) DarkExtendedColors else LightExtendedColors
-    val extended = remember(colorScheme, baseExtended, dynamicColor) {
-        if (dynamicColor) baseExtended.followScheme(colorScheme) else baseExtended
-    }
-    CompositionLocalProvider(LocalExtendedColors provides extended) {
+fun TouchSenseTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalExtendedColors provides if (darkTheme) DarkExtendedColors else LightExtendedColors) {
         MaterialExpressiveTheme(
-            colorScheme = colorScheme,
+            colorScheme = if (darkTheme) DarkColors else LightColors,
             motionScheme = MotionScheme.expressive(),
             typography = Typography,
             shapes = TouchSenseShapes,
@@ -62,6 +48,4 @@ fun TouchSenseTheme(
 object AppTheme {
     val extended: ExtendedColors
         @Composable get() = LocalExtendedColors.current
-    val colors
-        @Composable get() = MaterialTheme.colorScheme
 }

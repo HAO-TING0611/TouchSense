@@ -10,7 +10,10 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import edu.saihs.touchsense.model.Alert
+import edu.saihs.touchsense.model.Hazard
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.Side
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +31,9 @@ data class AlertEntity(
     @ColumnInfo(name = "timestamp_ms") val timestampMillis: Long,
     /** 32x24 int16 little-endian frame, filled in once fetched over Wi-Fi. */
     val snapshot: ByteArray? = null,
+    /** Only for sharp objects. */
+    val hazard: Int? = null,
+    @ColumnInfo(name = "distance_mm") val distanceMm: Int? = null,
 ) {
     fun toAlert() = Alert(
         id = id,
@@ -40,6 +46,8 @@ data class AlertEntity(
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
             shorts
         },
+        hazard = hazard?.let(Hazard::fromCode),
+        distanceMm = distanceMm,
     )
 
     override fun equals(other: Any?) = other is AlertEntity && other.id == id
@@ -70,12 +78,19 @@ interface AlertDao {
     suspend fun clear()
 }
 
-@Database(entities = [AlertEntity::class], version = 1, exportSchema = false)
+@Database(entities = [AlertEntity::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun alertDao(): AlertDao
 
     companion object {
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "touchsense.db").build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "touchsense.db").addMigrations(ADD_SHARP).build()
+
+        private val ADD_SHARP = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE alerts ADD COLUMN hazard INTEGER")
+                db.execSQL("ALTER TABLE alerts ADD COLUMN distance_mm INTEGER")
+            }
+        }
     }
 }

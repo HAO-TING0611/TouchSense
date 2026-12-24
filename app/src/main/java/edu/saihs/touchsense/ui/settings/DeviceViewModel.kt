@@ -2,14 +2,15 @@ package edu.saihs.touchsense.ui.settings
 
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
-import edu.saihs.touchsense.R
 import androidx.lifecycle.viewModelScope
-import edu.saihs.touchsense.ble.BleProtocol
-import edu.saihs.touchsense.ble.ConnectionState
-import edu.saihs.touchsense.ble.DeviceRepository
-import edu.saihs.touchsense.ble.SavedDevice
+import edu.saihs.touchsense.R
+import edu.saihs.touchsense.link.ConnectionState
+import edu.saihs.touchsense.link.DeviceRepository
+import edu.saihs.touchsense.link.SavedDevice
+import edu.saihs.touchsense.link.Signal
 import edu.saihs.touchsense.model.DeviceStatus
-import edu.saihs.touchsense.model.Side
+import edu.saihs.touchsense.model.GloveFunction
+import edu.saihs.touchsense.model.Motor
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +21,11 @@ class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
     val connection: StateFlow<ConnectionState> = repo.connection
     val status: StateFlow<DeviceStatus?> = repo.status
     val device: StateFlow<SavedDevice?> = repo.device
-    val info: StateFlow<BleProtocol.DeviceInfo?> = repo.info
+    val signal: StateFlow<Signal?> = repo.signal
+
+    /** See [edu.saihs.touchsense.link.GloveLink]. */
+    fun signalTrace(seconds: Int): List<Int?> = repo.signalTrace(seconds)
+    fun drops(): Int = repo.drops()
 
     private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     /** One-off snackbar messages (string resource ids). */
@@ -28,20 +33,18 @@ class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
 
     private fun command(@StringRes success: Int?, block: suspend () -> Boolean) = viewModelScope.launch {
         val ok = block()
-        if (!ok) _messages.emit(R.string.msg_not_connected)
+        if (!ok) _messages.emit(if (status.value == null) R.string.msg_not_connected else R.string.msg_not_accepted)
         else if (success != null) _messages.emit(success)
     }
 
-    fun setTrigger(c: Float) = command(null) { repo.setTrigger(c) }
-    fun setMotor(side: Side, enabled: Boolean) = command(null) { repo.setMotorEnabled(side, enabled) }
-    fun selfTest() = command(R.string.msg_testing_motors) { repo.selfTest() }
-    fun setWifi(ssid: String, password: String) = command(R.string.msg_hotspot_saved) { repo.setWifi(ssid, password) }
-    fun clearWifi() = command(R.string.msg_hotspot_forgotten) { repo.clearWifi() }
-    fun setLevels(caution: Float, warning: Float, critical: Float) =
-        command(R.string.msg_levels_saved) { repo.setLevels(caution, warning, critical) }
-    /** Same as [setLevels] without the "saved" message (for edits that save as you go). */
-    fun setLevelsQuietly(caution: Float, warning: Float, critical: Float) =
-        command(null) { repo.setLevels(caution, warning, critical) }
+    fun setFunction(function: GloveFunction, on: Boolean) = command(null) { repo.setFunction(function, on) }
+    fun setMotor(motor: Motor, enabled: Boolean) = command(null) { repo.setMotorEnabled(motor, enabled) }
+    fun setStrength(value: Int) = command(null) { repo.setMotorStrength(value) }
+    fun setBuzzer(on: Boolean) = command(null) { repo.setBuzzer(on) }
+    fun setNearDistance(cm: Int) = command(null) { repo.setNearDistance(cm) }
+    fun selfTest() = command(R.string.msg_testing_motors) { repo.testMotors() }
+    fun setLevels(caution: Float, warning: Float, critical: Float, cold: Float) =
+        command(null) { repo.setLevels(caution, warning, critical, cold) }
 
     fun clearHistory() = viewModelScope.launch {
         repo.clearHistory()
@@ -60,6 +63,6 @@ class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
     fun forget() = repo.forget()
     val userDisconnected: StateFlow<Boolean> = repo.userDisconnected
     fun connect() = repo.connect()
-    fun retrySnapshots() = repo.retrySnapshots()
+    fun select(device: SavedDevice) = repo.select(device)
     fun disconnect() = repo.disconnect()
 }

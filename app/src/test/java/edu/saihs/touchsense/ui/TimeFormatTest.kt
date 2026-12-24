@@ -8,6 +8,7 @@ import edu.saihs.touchsense.ui.components.dayLabel
 import edu.saihs.touchsense.ui.components.fullTimestamp
 import edu.saihs.touchsense.ui.components.groupByDay
 import edu.saihs.touchsense.ui.components.shortTimestamp
+import edu.saihs.touchsense.ui.components.shortWhen
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.LocalDate
@@ -47,5 +48,13 @@ class TimeFormatTest {
         assertEquals("12月11日", dayLabel(LocalDate.of(2026, 12, 11), today, zhTw))
         assertEquals("2025年3月1日", dayLabel(LocalDate.of(2025, 3, 1), today, zhTw))
         assertEquals("12月12日 下午 5:25:25", fullTimestamp(at(12, 17, 25, 25), zhTw, zone))
+    }
+
+    @Test
+    fun shortInARow() {
+        assertEquals("today only the time", "8:00 AM", shortWhen(at(13, 8, 0), today = today, zone = zone))
+        assertEquals("the day already stands above the list", "5:25 PM", shortWhen(at(11, 17, 25), dayKnown = true, today = today, zone = zone))
+        assertEquals("昨天 下午 5:25", shortWhen(at(12, 17, 25), zhTw, today = today, zone = zone))
+        assertEquals("12月11日 下午 5:25", shortWhen(at(11, 17, 25), zhTw, today = today, zone = zone))
     }
 }

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The TouchSense device serves plain HTTP on the phone's hotspot (a private
+<!-- The glove uses plain WebSocket on its own hotspot or the phone's (a private
      address that changes), so cleartext is allowed. The app talks to nothing else. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true" />

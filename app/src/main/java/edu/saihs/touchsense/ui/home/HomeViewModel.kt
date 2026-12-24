@@ -2,48 +2,53 @@ package edu.saihs.touchsense.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import edu.saihs.touchsense.ble.ConnectionState
-import edu.saihs.touchsense.ble.DeviceRepository
-import edu.saihs.touchsense.data.ModeStore
-import edu.saihs.touchsense.data.SensingMode
+import edu.saihs.touchsense.link.DeviceRepository
+import edu.saihs.touchsense.link.Distance
 import edu.saihs.touchsense.model.Alert
-import edu.saihs.touchsense.model.DeviceStatus
+import edu.saihs.touchsense.ui.glove.GloveState
+import edu.saihs.touchsense.ui.glove.GloveVideo
+import edu.saihs.touchsense.ui.glove.Lens
+import edu.saihs.touchsense.ui.glove.LiveFusion
+import edu.saihs.touchsense.ui.glove.MarkedPicture
+import edu.saihs.touchsense.ui.glove.gloveState
+import edu.saihs.touchsense.ui.glove.gloveVideo
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
 data class HomeUiState(
-    val connection: ConnectionState = ConnectionState.Disconnected,
-    val status: DeviceStatus? = null,
-    val deviceName: String? = null,
-    val mode: SensingMode = SensingMode.TEMPERATURE,
-    /** Newest alerts first; Home shows the first two. */
+    val glove: GloveState = GloveState(),
+    /** The newest alerts, the newest first. */
     val recent: List<Alert> = emptyList(),
-    val weekCount: Int = 0,
-    val weekPeakC: Float? = null,
+    /** Alerts since the user last looked at them. */
+    val new: Int = 0,
+    /** All alerts there are. */
+    val count: Int = 0,
     val loaded: Boolean = false,
 )
 
-private const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
+class HomeViewModel(private val repo: DeviceRepository, live: LiveFusion) : ViewModel() {
+    val state: StateFlow<HomeUiState> = combine(repo.gloveState(), repo.alerts, repo.seenAlert) { glove, alerts, seen ->
+        HomeUiState(glove, alerts.sortedByDescending { it.id }.take(RECENT), alerts.count { it.id > seen }, alerts.size, loaded = true)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
-class HomeViewModel(private val repo: DeviceRepository, private val modes: ModeStore) : ViewModel() {
-    val state: StateFlow<HomeUiState> =
-        combine(repo.connection, repo.status, repo.alerts, repo.device, modes.mode) { c, s, alerts, device, mode ->
-            val since = System.currentTimeMillis() - WEEK_MS
-            val week = alerts.filter { it.timestampMillis >= since }
-            HomeUiState(
-                connection = c,
-                status = s,
-                deviceName = device?.name,
-                mode = mode,
-                recent = alerts.sortedByDescending { it.timestampMillis }.take(2),
-                weekCount = week.size,
-                weekPeakC = week.maxOfOrNull { it.maxTempC },
-                loaded = true,
-            )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+    val distance: StateFlow<Distance?> = repo.distance
 
-    fun setMode(mode: SensingMode) = modes.set(mode)
+    val lens = Lens(live.calibration.calib.camera)
+
+    /** Two pictures a second are enough to see what is there, and keep the page calm and the phone cool. */
+    val video: StateFlow<GloveVideo<MarkedPicture>> = repo.gloveVideo(repo.showPicture, live.marked(everyMs = 500, lookMs = 1_000)) { it.arrivedNs }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), GloveVideo.Waiting)
+
+    fun showPicture() = repo.setShowPicture(true)
+
+    fun alertsSeen() { state.value.recent.firstOrNull()?.let { repo.setAlertSeen(it.id) } }
+
     fun reconnect() = repo.connect()
+
+    private companion object {
+        /** Home spreads out no more than these; the alert page has them all. */
+        const val RECENT = 10
+    }
 }

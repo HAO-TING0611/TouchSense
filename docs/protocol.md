@@ -1,9 +1,11 @@
 # TouchSense BLE protocol (v2)
 
+> **Older firmware only.** This describes `firmware/TouchSense`. The app now talks to the new
+> glove over Wi-Fi instead: see [app-link.md](app-link.md).
+
 Single source of truth for the link between the ESP32-S3 firmware
-(`firmware/TouchSense/protocol.h`) and the Android app
-(`app/src/main/java/edu/saihs/touchsense/ble/BleProtocol.kt`).
-Change all three together and bump `PROTOCOL_VERSION`.
+(`firmware/TouchSense/protocol.h`) and earlier versions of the Android app.
+Change both together and bump `PROTOCOL_VERSION`.
 
 BLE carries small, frequent data. Large data (thermal frames, alert snapshots)
 goes over Wi-Fi: the ESP32 joins the phone's hotspot with credentials sent

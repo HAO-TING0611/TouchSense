@@ -1,0 +1,103 @@
+1 knife
+1 kitchen knife
+1 utility knife
+1 box cutter
+1 scalpel
+1 razor blade
+1 razor
+1 saw
+1 saw blade
+1 axe
+1 sword
+1 chisel
+1 wire cutter
+1 pliers
+1 cheese grater
+2 pen
+2 pen nib
+2 fountain pen
+2 pencil
+2 mechanical pencil
+2 drawing compass
+2 thumbtack
+2 push pin
+2 staple
+2 staple remover
+2 needle
+2 sewing needle
+2 syringe
+2 safety pin
+2 metal nail
+2 screw
+2 screwdriver
+2 awl
+2 ice pick
+2 skewer
+2 toothpick
+2 fork
+2 fish hook
+2 barbed wire
+2 thorn
+3 broken glass
+3 glass shard
+3 metal shard
+3 can lid
+4 scissors
+0 spoon
+0 chopsticks
+0 person
+0 face
+0 hand
+0 cup
+0 cell phone
+0 remote control
+0 marker
+0 comb
+0 ruler
+0 eraser
+0 paper
+0 finger
+0 fingernail
+0 thumb
+0 computer mouse
+0 toothbrush
+0 stapler
+0 spatula
+0 tongs
+0 wrench
+0 can opener
+0 wine glass
+0 bottle
+0 bowl
+0 apple
+0 banana
+0 orange fruit
+0 keyboard
+0 laptop
+0 book
+0 bag
+0 umbrella
+0 vase
+0 potted plant
+0 toy
+0 food
+0 plate
+0 cooking pot
+0 kettle
+0 tin can
+0 cutting board
+0 tray
+0 basket
+0 headphones
+0 camera
+0 adhesive tape
+0 box
+0 wallet
+0 key
+0 eyeglasses
+0 wristwatch
+0 napkin
+0 towel
+0 candle
+0 light bulb
+0 faucet

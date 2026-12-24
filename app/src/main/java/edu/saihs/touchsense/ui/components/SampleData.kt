@@ -1,6 +1,8 @@
 package edu.saihs.touchsense.ui.components
 
 import edu.saihs.touchsense.model.Alert
+import edu.saihs.touchsense.model.DeviceStatus
+import edu.saihs.touchsense.model.Hazard
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.model.Side
 import kotlin.math.exp
@@ -21,10 +23,17 @@ object SampleData {
         (t * 100).roundToInt().toShort()
     }
 
+    val status = DeviceStatus(
+        batteryPercent = 75, charging = false, sensorOk = true, thermalOff = false, distanceOk = true, cameraOk = true, cameraOff = false, displayOk = true, fuelGaugeOk = true,
+        pattern = 1, vibrating = false, peakLeftC = 34f, peakRightC = 28f, coldestC = 21f,
+        triggerC = 50f, warningC = 60f, criticalC = 90f, coldC = 5f, hotLeft = 0, hotRight = 0,
+        nearCm = 15, motors = 0x3F, motorStrength = 255, buzzer = true, sensorFirmware = "0.2.0", cameraFirmware = "0.2.0", cameraFps = 9,
+    )
+
     val alerts = listOf(
         Alert(1, Severity.CRITICAL, Side.LEFT, 100f, now - 26 * HOUR, frame),
         Alert(2, Severity.WARNING, Side.RIGHT, 78f, now - 27 * HOUR),
-        Alert(3, Severity.CAUTION, Side.BOTH, 56f, now - 28 * HOUR),
+        Alert(3, Severity.SHARP, Side.BOTH, 0f, now - 28 * HOUR, hazard = Hazard.SCISSORS, distanceMm = 120),
         Alert(4, Severity.CAUTION, Side.LEFT, 53f, now - 29 * HOUR),
         Alert(5, Severity.CAUTION, Side.RIGHT, 52f, now - 52 * HOUR),
     )

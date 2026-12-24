@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- How high the wordmark is in the top line: both languages look equally large. -->
+    <dimen name="wordmark">23dp</dimen>
+</resources>

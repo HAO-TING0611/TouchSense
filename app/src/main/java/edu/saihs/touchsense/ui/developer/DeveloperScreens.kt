@@ -1,218 +1,155 @@
 package edu.saihs.touchsense.ui.developer
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import edu.saihs.touchsense.R
-import edu.saihs.touchsense.ble.ConnectionState
+import edu.saihs.touchsense.link.ConnectionState
+import edu.saihs.touchsense.link.Distance
+import edu.saihs.touchsense.link.DistanceFilter
+import edu.saihs.touchsense.link.GloveProtocol
 import edu.saihs.touchsense.model.DeviceStatus
-import edu.saihs.touchsense.model.WifiState
-import edu.saihs.touchsense.ui.detail.FRAME_H
-import edu.saihs.touchsense.ui.detail.FRAME_W
+import edu.saihs.touchsense.model.Motor
+import edu.saihs.touchsense.model.Severity
+import edu.saihs.touchsense.ui.components.BackLine
+import edu.saihs.touchsense.ui.components.CardPage
+import edu.saihs.touchsense.ui.components.GloveDrawing
+import edu.saihs.touchsense.ui.components.InfoCard
+import edu.saihs.touchsense.ui.components.InfoRow
+import edu.saihs.touchsense.ui.components.MainButton
+import edu.saihs.touchsense.ui.components.MainCard
+import edu.saihs.touchsense.ui.components.Number
+import edu.saihs.touchsense.ui.components.PartLook
+import edu.saihs.touchsense.ui.components.PlainIconButton
+import edu.saihs.touchsense.ui.components.Signs
+import edu.saihs.touchsense.ui.components.TwoNumbers
+import edu.saihs.touchsense.ui.components.placeName
 import edu.saihs.touchsense.ui.detail.HeatVision
-import edu.saihs.touchsense.ui.detail.ironColor
+import edu.saihs.touchsense.ui.glove.Part
 import edu.saihs.touchsense.ui.theme.AppTheme
+import edu.saihs.touchsense.ui.theme.Round
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-/** Rounded page sheet under the shared top bar, with a title and scrolling content. */
+/** Something to know before there is anything to show. */
 @Composable
-private fun DeveloperPage(
-    title: String,
-    subtitle: String?,
-    contentPadding: PaddingValues,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Surface(
-        Modifier.padding(top = contentPadding.calculateTopPadding()).fillMaxSize(),
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-        color = MaterialTheme.colorScheme.surface,
-    ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(top = 20.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.padding(start = 4.dp)) {
-                Text(title, style = MaterialTheme.typography.headlineSmall)
-                if (subtitle != null) {
-                    Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+private fun Message(text: String) = InfoCard { InfoRow { Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium) } }
+
+/** A card of its own for a small table, with a title. */
+@Composable
+private fun Table(title: String, vararg rows: Pair<String, String>) = InfoCard {
+    InfoRow {
+        Column(Modifier.weight(1f).padding(vertical = 4.dp), Arrangement.spacedBy(5.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            for ((key, value) in rows) Row(Modifier.semantics(mergeDescendants = true) {}) {
+                Text(key, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(value, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
             }
-            content()
         }
-    }
-}
-
-@Composable
-private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
-    }
-}
-
-@Composable
-private fun Notice(text: String, action: (@Composable () -> Unit)? = null) {
-    Card {
-        Text(text, style = MaterialTheme.typography.bodyLarge)
-        action?.invoke()
     }
 }
 
 // ---------------------------------------------------------------- Sensor view
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SensorViewScreen(
-    state: SensorViewState,
-    status: DeviceStatus?,
-    onTogglePause: () -> Unit,
-    onSetUpWifi: () -> Unit,
-    contentPadding: PaddingValues = PaddingValues(),
-) {
-    var mirror by rememberSaveable { mutableStateOf(true) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    val subtitle = when {
-        state.problem != null -> null
-        state.paused -> stringResource(R.string.paused)
-        else -> stringResource(R.string.fps, state.fps)
-    }
-    DeveloperPage(stringResource(R.string.sensor_view), subtitle, contentPadding) {
-        when (state.problem) {
-            SensorProblem.NOT_CONNECTED -> Notice(stringResource(R.string.connect_to_view))
-            SensorProblem.NO_WIFI -> Notice(stringResource(R.string.sensor_need_wifi)) {
-                FilledTonalButton(onClick = onSetUpWifi) { Text(stringResource(R.string.set_up_hotspot)) }
+fun SensorViewScreen(state: SensorViewState, status: DeviceStatus?, onTogglePause: () -> Unit, onBack: () -> Unit, contentPadding: PaddingValues = PaddingValues()) {
+    val linked = state.problem == null
+    CardPage(
+        contentPadding,
+        top = {
+            BackLine(stringResource(R.string.sensor_view), onBack) {
+                if (linked) PlainIconButton(if (state.paused) Signs.play else Signs.pause, stringResource(if (state.paused) R.string.resume else R.string.pause), onTogglePause)
             }
-            SensorProblem.NO_PERMISSION -> Notice(stringResource(R.string.sensor_need_permission)) {
-                Button(onClick = { permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }) { Text(stringResource(R.string.allow)) }
-            }
-            null -> Unit
-        }
-        if (status?.sensorOk == false) Notice(stringResource(R.string.sensor_no_camera))
-        if (state.problem != null) return@DeveloperPage
-
-        val frame = state.frame
-        if (frame == null) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(FRAME_W / FRAME_H.toFloat())
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    LoadingIndicator()
-                    Text(stringResource(R.string.sensor_waiting), style = MaterialTheme.typography.bodyMedium)
+        },
+        main = {
+            val frame = state.frame
+            when {
+                !linked -> Message(stringResource(R.string.connect_to_view))
+                status?.sensorOk == false -> Message(stringResource(R.string.sensor_no_camera))
+                frame == null -> Message(stringResource(R.string.sensor_waiting))
+                else -> MainCard {
+                    HeatVision(frame)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
+                        Stat(R.string.stat_min, state.minC)
+                        Stat(R.string.stat_max, state.maxC)
+                        Stat(R.string.stat_avg, state.avgC)
+                        Stat(R.string.stat_center, state.centerC)
+                    }
+                    Text(
+                        if (state.paused) stringResource(R.string.paused) else stringResource(R.string.fps, state.fps), Modifier.padding(start = 22.dp, bottom = 16.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-            return@DeveloperPage
-        }
-
-        HeatVision(frame, mirror = mirror)
-        // Color scale: the image is stretched between the frame's coldest and hottest pixel.
-        Column {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(CircleShape)
-                    .background(Brush.horizontalGradient(List(8) { ironColor(it / 7f) })),
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                Text(stringResource(R.string.temp_c_1, state.minC), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                Text(stringResource(R.string.temp_c_1, state.maxC), style = MaterialTheme.typography.labelMedium)
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile(stringResource(R.string.stat_min), state.minC, Modifier.weight(1f))
-            StatTile(stringResource(R.string.stat_max), state.maxC, Modifier.weight(1f))
-            StatTile(stringResource(R.string.stat_avg), state.avgC, Modifier.weight(1f))
-            StatTile(stringResource(R.string.stat_center), state.centerC, Modifier.weight(1f))
-        }
-        status?.let {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatTile(stringResource(R.string.side_left) + " · " + stringResource(R.string.peak_temp), it.peakLeftC, Modifier.weight(1f))
-                StatTile(stringResource(R.string.side_right) + " · " + stringResource(R.string.peak_temp), it.peakRightC, Modifier.weight(1f))
-            }
-        }
-        Card {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.mirror_view), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Switch(checked = mirror, onCheckedChange = { mirror = it })
-            }
-        }
-        FilledTonalButton(onClick = onTogglePause, modifier = Modifier.fillMaxWidth()) {
-            Icon(if (state.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, null, Modifier.size(18.dp))
-            Spacer(Modifier.size(8.dp))
-            Text(stringResource(if (state.paused) R.string.resume else R.string.pause))
-        }
-    }
+        },
+        more = { if (linked) DistanceGrid(state.distance) },
+    )
 }
 
 @Composable
-private fun StatTile(label: String, celsius: Float, modifier: Modifier = Modifier) {
-    Surface(modifier, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-            Text(stringResource(R.string.temp_c_1, celsius), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+private fun RowScope.Stat(label: Int, celsius: Float) = Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+    Text(stringResource(R.string.temp_1, celsius), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+    Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+}
+
+/** The distance sensor's 8x8 zones in cm; the stronger the color, the closer. */
+@Composable
+private fun DistanceGrid(distance: Distance?) = InfoCard {
+    val c = MaterialTheme.colorScheme
+    InfoRow {
+        Column(Modifier.weight(1f).padding(vertical = 4.dp), Arrangement.spacedBy(3.dp)) {
+            Text(stringResource(R.string.distance_zones), Modifier.padding(bottom = 5.dp), style = MaterialTheme.typography.titleSmall)
+            if (distance == null) Text(stringResource(R.string.distance_no_data), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+            else distance.zones.toList().chunked(DistanceFilter.WIDTH).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    row.forEach { mm ->
+                        val near = if (mm == 0) 0f else (1f - mm / 1000f).coerceIn(0f, 1f)
+                        Box(Modifier.weight(1f).height(30.dp).background(lerp(c.surfaceContainer, c.primary, near), RoundedCornerShape(6.dp)), Alignment.Center) {
+                            Text(if (mm == 0) "–" else "${(mm / 10f).roundToInt()}", style = MaterialTheme.typography.labelSmall, maxLines = 1, color = if (near > 0.5f) c.onPrimary else c.onSurface)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -220,137 +157,192 @@ private fun StatTile(label: String, celsius: Float, modifier: Modifier = Modifie
 // ---------------------------------------------------------------- Live data
 
 @Composable
-fun LiveDataScreen(state: LiveDataState, contentPadding: PaddingValues = PaddingValues()) {
-    val s = state.status
-    DeveloperPage(stringResource(R.string.live_data), stringResource(R.string.live_data_summary), contentPadding) {
-        if (state.connection != ConnectionState.Connected || s == null) {
-            Notice(stringResource(R.string.connect_to_view))
-            return@DeveloperPage
-        }
-        val left = MaterialTheme.colorScheme.primary
-        val right = MaterialTheme.colorScheme.outline
-        val ext = AppTheme.extended
-
-        // Motors
-        Card {
-            Text(stringResource(R.string.motors), style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                MotorGauge(stringResource(R.string.side_left), s.leftMotorEnabled, s.dutyLeft, left, Modifier.weight(1f))
-                MotorGauge(stringResource(R.string.side_right), s.rightMotorEnabled, s.dutyRight, right, Modifier.weight(1f))
+fun LiveDataScreen(state: LiveDataState, onBack: () -> Unit, contentPadding: PaddingValues = PaddingValues()) {
+    val s = state.status.takeIf { state.connection == ConnectionState.Connected }
+    CardPage(
+        contentPadding,
+        top = { BackLine(stringResource(R.string.live_data), onBack) },
+        main = {
+            if (s == null) Message(stringResource(R.string.connect_to_view))
+            else if (!s.sensorOk) Message(stringResource(R.string.sensor_no_camera))
+            else MainCard {
+                // Two lines that must be told apart, neither of them in a color of danger.
+                val left = MaterialTheme.colorScheme.primary
+                val right = MaterialTheme.colorScheme.onSurfaceVariant
+                TwoNumbers(top = 16.dp) {
+                    val hot = stringResource(R.string.hot_pixels)
+                    Number(stringResource(R.string.temp_1, s.peakLeftC), null, stringResource(R.string.word_and_why, stringResource(R.string.side_left), "$hot ${s.hotLeft}"), left)
+                    Number(stringResource(R.string.temp_1, s.peakRightC), null, stringResource(R.string.word_and_why, stringResource(R.string.side_right), "$hot ${s.hotRight}"), right)
+                }
+                val ext = AppTheme.extended
+                LiveLineChart(
+                    title = stringResource(R.string.chart_peak),
+                    series = listOf(
+                        Series(stringResource(R.string.side_left), left, state.samples.map { it.atMs to it.peakLeftC }),
+                        Series(stringResource(R.string.side_right), right, state.samples.map { it.atMs to it.peakRightC }),
+                    ),
+                    nowMs = state.nowMs,
+                    guides = listOf(s.triggerC to ext.caution.line, s.warningC to ext.warning.line, s.criticalC to ext.critical.line),
+                    unit = "°", modifier = Modifier.padding(start = 22.dp, end = 22.dp, bottom = 18.dp),
+                )
             }
-            LiveLineChart(
-                title = stringResource(R.string.chart_duty),
-                series = listOf(
-                    Series(stringResource(R.string.side_left), left, state.samples.map { it.atMs to it.dutyLeft / 2.55f }),
-                    Series(stringResource(R.string.side_right), right, state.samples.map { it.atMs to it.dutyRight / 2.55f }),
-                ),
-                nowMs = state.nowMs,
-                fixedRange = 0f..100f,
-                unit = "%",
-            )
-        }
-
-        // Sensor
-        Card {
-            Text(stringResource(R.string.sensor), style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                SideReading(stringResource(R.string.side_left), s.peakLeftC, s.hotLeft, left, Modifier.weight(1f))
-                SideReading(stringResource(R.string.side_right), s.peakRightC, s.hotRight, right, Modifier.weight(1f))
+        },
+        more = {
+            if (s != null) {
+                val yes = stringResource(R.string.yes)
+                val no = stringResource(R.string.no)
+                Table(
+                    stringResource(R.string.set_vibration),
+                    stringResource(R.string.vib_now) to stringResource(patternName(s.pattern)),
+                    stringResource(R.string.part_motors) to stringResource(R.string.motors_on, s.motorCount),
+                    stringResource(R.string.strength) to stringResource(R.string.battery_percent, s.strengthPercent),
+                )
+                Table(
+                    stringResource(R.string.flags),
+                    stringResource(R.string.thermal_camera) to if (s.sensorOk) yes else no, stringResource(R.string.distance_sensor) to if (s.distanceOk) yes else no,
+                    stringResource(R.string.part_camera) to if (s.cameraOk) yes else no, stringResource(R.string.fuel_gauge) to if (s.fuelGaugeOk) yes else no,
+                    stringResource(R.string.part_display) to if (s.displayOk) yes else no,
+                )
+                Table(
+                    stringResource(R.string.set_levels),
+                    *listOf(Severity.CRITICAL to s.criticalC, Severity.WARNING to s.warningC, Severity.CAUTION to s.triggerC, Severity.COLD to s.coldC)
+                        .map { (severity, limit) -> stringResource(severity.labelRes) to stringResource(R.string.temp_1, limit) }.toTypedArray(),
+                )
+                Table(stringResource(R.string.firmware), stringResource(R.string.sensor_board) to s.sensorFirmware, stringResource(R.string.camera_board) to (s.cameraFirmware ?: "—"))
             }
-            LiveLineChart(
-                title = stringResource(R.string.chart_peak),
-                series = listOf(
-                    Series(stringResource(R.string.side_left), left, state.samples.map { it.atMs to it.peakLeftC }),
-                    Series(stringResource(R.string.side_right), right, state.samples.map { it.atMs to it.peakRightC }),
-                ),
-                nowMs = state.nowMs,
-                guides = listOf(s.triggerC to ext.caution.accent, s.warningC to ext.warning.accent, s.criticalC to ext.critical.accent),
-                unit = "°",
-            )
-        }
-
-        // Levels + flags
-        Card {
-            Text(stringResource(R.string.thresholds), style = MaterialTheme.typography.titleMedium)
-            KeyValue(stringResource(R.string.severity_caution), stringResource(R.string.temp_c_1, s.triggerC))
-            KeyValue(stringResource(R.string.severity_warning), stringResource(R.string.temp_c_1, s.warningC))
-            KeyValue(stringResource(R.string.severity_critical), stringResource(R.string.temp_c_1, s.criticalC))
-        }
-        Card {
-            Text(stringResource(R.string.flags), style = MaterialTheme.typography.titleMedium)
-            val yes = stringResource(R.string.yes)
-            val no = stringResource(R.string.no)
-            KeyValue(stringResource(R.string.sensor_ok), if (s.sensorOk) yes else no)
-            KeyValue(
-                stringResource(R.string.battery),
-                s.batteryPercent?.let { stringResource(R.string.battery_percent, it) } ?: stringResource(R.string.no_battery_fitted),
-            )
-            KeyValue(stringResource(R.string.charging), if (s.charging) yes else no)
-            KeyValue(stringResource(R.string.time_synced), if (s.timeSynced) yes else no)
-            KeyValue(
-                stringResource(R.string.wifi_state),
-                stringResource(
-                    when (s.wifiState) {
-                        WifiState.CONNECTED -> R.string.wifi_on_hotspot
-                        WifiState.CONNECTING -> R.string.wifi_connecting_hotspot
-                        WifiState.CREDENTIALS_SAVED -> R.string.wifi_saved_on_device
-                        WifiState.NOT_SET_UP -> R.string.not_set_up
-                    },
-                ),
-            )
-        }
-    }
+        },
+    )
 }
 
+/** What the motors are playing (`pattern_id` in PROTOCOL.md 7.12). */
+@StringRes
+private fun patternName(pattern: Int) = when (pattern) {
+    0x00 -> R.string.vib_none
+    0x01, 0x12 -> R.string.function_grasp
+    0x02 -> R.string.vib_temperature
+    0x10 -> R.string.vib_switched
+    0x11 -> R.string.vib_no_vision
+    0x13, 0x14 -> R.string.vib_low_battery
+    0x20 -> R.string.vib_danger
+    0x21 -> R.string.vib_cleared
+    0x30 -> R.string.vib_fault
+    else -> R.string.vib_test
+}
+
+// ---------------------------------------------------------------- Hardware check
+
+/** Runs the glove's own check of every part. The parts are drawn as the results come in. */
 @Composable
-private fun MotorGauge(side: String, enabled: Boolean, duty: Int, color: Color, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+fun HardwareCheckScreen(
+    state: HardwareCheckState,
+    connected: Boolean,
+    onStart: () -> Unit,
+    onTestMotor: (Motor) -> Unit,
+    onBack: () -> Unit,
+    contentPadding: PaddingValues = PaddingValues(),
+) = CardPage(
+    contentPadding,
+    top = { BackLine(stringResource(R.string.hardware_check), onBack) },
+    main = {
+        MainCard {
+            GloveDrawing({ part -> CHECKS.firstOrNull { it.part == part }?.let { look(state.results[it.item]) } ?: PartLook.FINE }, null, null, Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
             Text(
-                "  $side · " + stringResource(if (enabled) R.string.motor_on else R.string.motor_turned_off),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                when {
+                    state.stopped -> stringResource(R.string.check_stopped)
+                    !connected -> stringResource(R.string.connect_to_view)
+                    state.message != null -> state.message
+                    else -> stringResource(R.string.hardware_check_desc)
+                },
+                Modifier.padding(horizontal = 22.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            MainButton(stringResource(if (state.running) R.string.checking else R.string.start_check), onStart, Modifier.fillMaxWidth().padding(22.dp), connected && !state.running)
         }
-        Text(stringResource(R.string.battery_percent, (duty / 2.55f).roundToInt()), style = MaterialTheme.typography.headlineSmall)
-        LinearProgressIndicator(
-            progress = { duty / 255f },
-            modifier = Modifier.fillMaxWidth(),
-            color = color,
-            drawStopIndicator = {},
-        )
-        Text(stringResource(R.string.duty_raw, duty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    },
+    more = {
+        if (state.results.isNotEmpty() || state.running) InfoCard { for (check in CHECKS) CheckRow(check, state.results[check.item], state.running) }
+        MotorTestCard(state.motor, connected && !state.running, onTestMotor)
+    },
+)
+
+private fun look(r: GloveProtocol.TestResult?) = when (r?.verdict) {
+    GloveProtocol.VERDICT_PASS, GloveProtocol.VERDICT_LOOK -> PartLook.FINE
+    GloveProtocol.VERDICT_FAIL -> PartLook.BROKEN
+    else -> PartLook.UNKNOWN
 }
 
 @Composable
-private fun SideReading(side: String, peakC: Float, hot: Int, color: Color, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+private fun CheckRow(check: Check, r: GloveProtocol.TestResult?, running: Boolean) = InfoRow(Modifier.semantics(mergeDescendants = true) {}) {
+    val c = MaterialTheme.colorScheme
+    val bad = r?.verdict == GloveProtocol.VERDICT_FAIL
+    Box(Modifier.size(24.dp), Alignment.Center) {
+        when (r?.verdict) {
+            GloveProtocol.VERDICT_PASS -> Icon(Signs.check, null, tint = c.primary)
+            GloveProtocol.VERDICT_FAIL -> Icon(Signs.close, null, tint = AppTheme.extended.critical.text)
+            GloveProtocol.VERDICT_LOOK -> Icon(Signs.eyeOpen, null)
+        }
+    }
+    Column(Modifier.weight(1f)) {
+        Text(stringResource(check.name), style = MaterialTheme.typography.titleSmall)
+        if (!r?.text.isNullOrEmpty()) Text(r.text, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+    }
+    Text(
+        stringResource(when (r?.verdict) {
+            GloveProtocol.VERDICT_PASS -> R.string.check_pass
+            GloveProtocol.VERDICT_FAIL -> R.string.check_fail
+            GloveProtocol.VERDICT_LOOK -> R.string.check_look
+            else -> if (running && (r == null || r.verdict == GloveProtocol.VERDICT_RUNNING)) R.string.check_waiting else R.string.check_not_done
+        }),
+        style = MaterialTheme.typography.bodySmall, color = if (bad) AppTheme.extended.critical.text else c.onSurfaceVariant,
+    )
+}
+
+/** One button per motor, laid out like the hand. The numbers are the ones on the wiring. */
+@Composable
+private fun MotorTestCard(test: MotorTest, enabled: Boolean, onTest: (Motor) -> Unit) = InfoCard {
+    InfoRow {
+        Column(Modifier.weight(1f).padding(vertical = 6.dp), Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.motor_test), style = MaterialTheme.typography.titleSmall)
+            for ((label, motors) in listOf(R.string.fingertips to Motor.FINGERS, R.string.wrist to Motor.WRIST)) {
+                Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (m in motors) MotorButton(m, test.busy && test.motor == m, enabled, Modifier.weight(1f)) { onTest(m) } }
+            }
+            val name = test.motor?.let { stringResource(R.string.motor_number, it.bit + 1) }.orEmpty()
             Text(
-                "  $side · " + stringResource(R.string.peak_temp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                when (test.phase) {
+                    MotorTest.Phase.IDLE -> stringResource(R.string.motor_test_hint)
+                    MotorTest.Phase.WAITING, MotorTest.Phase.BUZZING -> stringResource(R.string.motor_test_buzzing, name)
+                    MotorTest.Phase.DONE -> stringResource(R.string.motor_test_done, name)
+                    MotorTest.Phase.STOPPED -> stringResource(R.string.motor_test_stopped, name, test.reason)
+                    MotorTest.Phase.NO_ANSWER -> stringResource(R.string.motor_test_no_answer)
+                },
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Text(stringResource(R.string.temp_c_1, peakC), style = MaterialTheme.typography.headlineSmall)
-        Text(
-            stringResource(R.string.hot_pixels) + " $hot / ${FRAME_W * FRAME_H / 2}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
 @Composable
-private fun KeyValue(key: String, value: String) {
-    Row {
-        Text(key, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        Text(value, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+private fun MotorButton(motor: Motor, on: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Column(
+        modifier.graphicsLayer { alpha = if (enabled) 1f else 0.6f }.clip(Round.press).background(if (on) c.primary else c.surfaceContainer)
+            .clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 52.dp).padding(vertical = 6.dp),
+        Arrangement.Center, Alignment.CenterHorizontally,
+    ) {
+        val ink = if (on) c.onPrimary else c.onSurface
+        Text(stringResource(placeName(motor)), style = MaterialTheme.typography.labelLarge, color = ink)
+        Text(stringResource(R.string.motor_number, motor.bit + 1), style = MaterialTheme.typography.labelSmall, color = ink)
     }
 }
+
+private class Check(val item: Int, @param:StringRes val name: Int, val part: Part? = null)
+
+/** The parts in the order the glove checks them (PROTOCOL.md 7.16). */
+private val CHECKS = listOf(
+    Check(0x02, R.string.check_front_wires), Check(0x03, R.string.check_back_wires),
+    Check(0x04, R.string.thermal_camera, Part.THERMAL), Check(0x05, R.string.distance_sensor, Part.DISTANCE), Check(0x06, R.string.part_battery, Part.BATTERY),
+    Check(0x07, R.string.part_display, Part.DISPLAY), Check(0x08, R.string.check_boards), Check(0x09, R.string.part_camera, Part.CAMERA),
+)
 
 // ---------------------------------------------------------------- Chart
 
@@ -366,14 +358,14 @@ private fun LiveLineChart(
     series: List<Series>,
     nowMs: Long,
     unit: String,
-    fixedRange: ClosedFloatingPointRange<Float>? = null,
-    guides: List<Pair<Float, Color>> = emptyList(),
+    guides: List<Pair<Float, Color>>,
+    modifier: Modifier = Modifier,
 ) {
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
     val grid = MaterialTheme.colorScheme.outlineVariant
     val values = series.flatMap { s -> s.points.map { it.second } }
-    val (lo, hi) = fixedRange?.let { it.start to it.endInclusive } ?: run {
+    val (lo, hi) = run {
         val dataLo = values.minOrNull() ?: 20f
         val dataHi = values.maxOrNull() ?: 40f
         // Show the caution line, and the others once the data gets within 10 °C of them.
@@ -384,7 +376,7 @@ private fun LiveLineChart(
     }
     val span = (hi - lo).coerceAtLeast(1f)
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
             series.forEach { s ->

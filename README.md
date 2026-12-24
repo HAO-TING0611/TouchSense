@@ -4,34 +4,42 @@ A wearable that feels heat before you touch it. An ESP32-S3 with an MLX90640
 thermal camera buzzes a left or right vibration motor when something hot is
 nearby, and an Android app shows the device status and alert history.
 
+The new glove uses two boards ([`firmware/sensor`](firmware/sensor) and
+[`firmware/vision`](firmware/vision)). **The app connects to these over Wi-Fi and no longer
+talks to the Bluetooth firmware in `firmware/TouchSense`.**
+
 | Folder | What |
 |---|---|
-| [`firmware/TouchSense`](firmware/TouchSense) | ESP32-S3 Arduino sketch (build notes, modules, nRF Connect testing) |
-| [`app`](app) | Android app (Kotlin, Jetpack Compose, Material 3 Expressive) |
-| [`docs/protocol.md`](docs/protocol.md) | BLE protocol between the two |
+| [`firmware/sensor`](firmware/sensor), [`firmware/vision`](firmware/vision) | Firmware of the new glove (sensor board and camera board) |
+| [`firmware/TouchSense`](firmware/TouchSense) | Older one-board ESP32-S3 sketch with Bluetooth (build notes, modules, nRF Connect testing) |
+| [`app`](app) | Android app (Kotlin, Jetpack Compose, Material 3 with its own colors and shapes) |
+| [`docs/app-link.md`](docs/app-link.md) | How the app connects to the glove, what it shows, and how it should look |
+| [`tools/fake_glove`](tools/fake_glove) | Simulated glove for testing the app without hardware |
+| [`tools/glove_model`](tools/glove_model) | Turns the CAD model of the glove into the line model in the app |
+| [`docs/protocol.md`](docs/protocol.md) | Bluetooth protocol of the older firmware |
 
 ## Screenshots
 
-| Setup | Home | Alerts |
+| First start | Now | Now, while the glove warns |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/setup.png" width="220" alt="Setup: find your Touch Sense"> | <img src="docs/screenshots/home.png" width="220" alt="Home: mode switch and live hottest spot"> | <img src="docs/screenshots/alerts.png" width="220" alt="Alerts filtered by level"> |
-| **Alert detail** | **Device** | **Alert levels** |
-| <img src="docs/screenshots/alert_detail.png" width="220" alt="Alert detail with heat map"> | <img src="docs/screenshots/device.png" width="220" alt="Device status and settings"> | <img src="docs/screenshots/alert_levels.png" width="220" alt="Alert levels"> |
+| <img src="docs/screenshots/setup.png" width="220" alt="First start: the glove as a line drawing, and one button to connect it"> | <img src="docs/screenshots/home.png" width="220" alt="Now: the glove's picture with the object to grasp and its hot part marked, temperature and distance, three switches, a pile with the new alerts"> | <img src="docs/screenshots/home_warning.png" width="220" alt="Now while the glove warns: the card with the numbers has the color of the danger"> |
+| **What the glove sees** | **Alerts** | **One alert** |
+| <img src="docs/screenshots/picture.png" width="220" alt="The picture, large: white corners on the object the hand reaches for, its hot part tinted, and buttons for the thermal and distance views"> | <img src="docs/screenshots/alerts.png" width="220" alt="All alerts, with filters by kind"> | <img src="docs/screenshots/alert_detail.png" width="220" alt="One alert with its heat map"> |
+| **Glove** | **One part** | **When to warn** |
+| <img src="docs/screenshots/device.png" width="220" alt="Glove: a line model of the glove, its parts and the settings"> | <img src="docs/screenshots/device_part.png" width="220" alt="The thermal camera taken out of the glove, with its values around it"> | <img src="docs/screenshots/alert_levels.png" width="220" alt="The temperatures at which the glove warns, on one band"> |
 
-Screens shown with sample data. Colors follow the phone's wallpaper (Material You); these use the built-in teal.
+All show the app on the simulated glove; the scenes in the glove's picture are computer-made. The app has a dark look, too.
 
 ## Quick start
 
-1. Wire the parts: see [Wiring](#wiring) below.
-2. Flash `firmware/TouchSense/TouchSense.ino` (ESP32-S3, Arduino-ESP32 core 3.x,
-   library **Adafruit MLX90640**).
-3. Build and run the app: `./gradlew :app:installDebug` (Android 16+).
-4. In the app, allow Bluetooth access, pick your `Touch Sensor-XXXX` device, and you're connected.
+1. Flash both boards: see the README in [`firmware/sensor`](firmware/sensor) and [`firmware/vision`](firmware/vision).
+2. Build and run the app: `./gradlew :app:installDebug` (Android 16+).
+3. In the app, tap **Connect** and choose the glove in Android's dialog.
 
-BLE carries status, alerts and settings. Large data (thermal frames, alert
-snapshots) will go over Wi-Fi through the phone's hotspot; that part is still in progress.
+No glove at hand? Run `python tools/fake_glove/fake_glove.py`, tap **Phone hotspot or the same Wi-Fi** in the emulator
+and enter the address `10.0.2.2`.
 
-## Wiring
+## Wiring (older one-board version)
 
 ### Parts
 

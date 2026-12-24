@@ -1,200 +1,120 @@
 package edu.saihs.touchsense.ui.connect
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import edu.saihs.touchsense.ui.components.CircleIconButton
-import edu.saihs.touchsense.ui.components.SectionLabel
-
-import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.key
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.SignalCellularAlt
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import edu.saihs.touchsense.R
-import edu.saihs.touchsense.ble.ScannedDevice
+import edu.saihs.touchsense.link.DeviceRepository
+import edu.saihs.touchsense.link.SavedDevice
+import edu.saihs.touchsense.ui.components.AppName
+import edu.saihs.touchsense.ui.components.CardPage
+import edu.saihs.touchsense.ui.components.Gap
+import edu.saihs.touchsense.ui.components.InfoCard
+import edu.saihs.touchsense.ui.components.MainButton
+import edu.saihs.touchsense.ui.components.MainCard
+import edu.saihs.touchsense.ui.components.NoteRow
+import edu.saihs.touchsense.ui.components.PlainIconButton
+import edu.saihs.touchsense.ui.components.Signs
+import edu.saihs.touchsense.ui.components.TopLine
+import edu.saihs.touchsense.ui.components.isWide
+import edu.saihs.touchsense.ui.glove.QuietGlove
+import edu.saihs.touchsense.ui.settings.DEFAULT_GLOVE
+import kotlinx.coroutines.launch
 
-val REQUIRED_PERMISSIONS = arrayOf(
-    Manifest.permission.BLUETOOTH_SCAN,
-    Manifest.permission.BLUETOOTH_CONNECT,
+/** Notifications are optional; Android 17 also asks before an app may use the local network. */
+private val PERMISSIONS = listOfNotNull(
     Manifest.permission.POST_NOTIFICATIONS,
-    Manifest.permission.ACCESS_LOCAL_NETWORK,   // thermal snapshots over the phone's hotspot
-)
+    Manifest.permission.ACCESS_LOCAL_NETWORK.takeIf { Build.VERSION.SDK_INT >= 37 },
+).toTypedArray()
 
-/** Bluetooth scan + connect are required; notifications are nice to have. */
-fun hasBluetoothPermissions(context: android.content.Context) =
-    listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT).all {
-        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-    }
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ConnectScreen(
-    state: ConnectUiState,
-    onStartScan: () -> Unit,
-    onStopScan: () -> Unit,
-    onSelect: (ScannedDevice) -> Unit,
-    onOpenSettings: () -> Unit = {},
+    onSelect: (SavedDevice) -> Unit,
+    onOtherWay: () -> Unit,
+    onOpenLanguage: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     val context = LocalContext.current
-    var granted by remember { mutableStateOf(hasBluetoothPermissions(context)) }
+    fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    fun isWifiOn() = context.getSystemService(WifiManager::class.java).isWifiEnabled
+    var wifiOn by remember { mutableStateOf(isWifiOn()) }
+    var networkAllowed by remember { mutableStateOf(DeviceRepository.hasLocalNetworkPermission(context)) }
+    // Notifications are asked for once; the app also works without them.
+    var asked by rememberSaveable { mutableStateOf(granted(Manifest.permission.POST_NOTIFICATIONS)) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        granted = hasBluetoothPermissions(context)
+        asked = true
+        networkAllowed = DeviceRepository.hasLocalNetworkPermission(context)
     }
-    LifecycleResumeEffect(granted) {
-        granted = hasBluetoothPermissions(context)
-        if (granted) onStartScan()
-        onPauseOrDispose { onStopScan() }
+    LifecycleResumeEffect(Unit) {
+        wifiOn = isWifiOn()
+        networkAllowed = DeviceRepository.hasLocalNetworkPermission(context)
+        onPauseOrDispose { }
     }
 
-    Column(
-        Modifier.padding(contentPadding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), modifier = Modifier.weight(1f))
-            CircleIconButton(Icons.Rounded.Settings, stringResource(R.string.cd_settings), onOpenSettings)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold))
-        Text(stringResource(R.string.setup_body), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Step(1, R.string.setup_step1)
-                Step(2, R.string.setup_step2)
-                Step(3, R.string.setup_step3)
+    CardPage(
+        contentPadding,
+        top = {
+            TopLine(start = 16.dp) {
+                AppName(Modifier.weight(1f))
+                PlainIconButton(Signs.globe, stringResource(R.string.language), onOpenLanguage)
             }
-        }
-
-        when {
-            !granted -> PermissionCard { launcher.launch(REQUIRED_PERMISSIONS) }
-            !state.bluetoothOn -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stringResource(R.string.bt_off), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) {
-                    Text(stringResource(R.string.open_bt_settings))
+        },
+        main = {
+            MainCard {
+                Box {
+                    QuietGlove(Modifier.fillMaxWidth().height(if (isWide()) 150.dp else 290.dp), alive = true)
+                    Text(stringResource(R.string.tagline), Modifier.padding(start = 22.dp, top = 16.dp, end = 22.dp), style = MaterialTheme.typography.titleLarge)
                 }
-                TextButton(onClick = onStartScan) { Text(stringResource(R.string.try_again)) }
-            }
-            else -> {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    SectionLabel(stringResource(R.string.nearby_devices), Modifier.weight(1f))
-                    if (state.scanning) {
-                        LoadingIndicator(Modifier.size(28.dp))
-                        Text(stringResource(R.string.scanning), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        TextButton(onClick = onStartScan) { Text(stringResource(R.string.scan_again)) }
+                Column(Modifier.fillMaxWidth().padding(start = 22.dp, top = 8.dp, end = 22.dp, bottom = 22.dp), Arrangement.spacedBy(4.dp)) {
+                    val (title, text) = when {
+                        !networkAllowed || !asked -> R.string.allow_nearby to R.string.permission_body
+                        !wifiOn -> R.string.wifi_off to R.string.wifi_off_text
+                        else -> R.string.setup_title to R.string.setup_body
+                    }
+                    Text(stringResource(title), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+                    Text(stringResource(text), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Gap(12.dp)
+                    when {
+                        !networkAllowed || !asked -> MainButton(stringResource(R.string.continue_), { launcher.launch(PERMISSIONS) }, Modifier.fillMaxWidth())
+                        !wifiOn -> MainButton(stringResource(R.string.open_wifi_settings), { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }, Modifier.fillMaxWidth())
+                        else -> MainButton(stringResource(R.string.connect_to_glove), { onSelect(DEFAULT_GLOVE) }, Modifier.fillMaxWidth())
                     }
                 }
-                if (state.devices.isEmpty()) {
-                    Text(
-                        stringResource(if (state.scanning) R.string.scan_hint else R.string.no_device_found),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                    )
-                }
-                // Closest first.
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    state.devices.sortedByDescending { it.rssi }.forEach { d -> key(d.address) { DeviceRow(d) { onSelect(d) } } }
-                }
             }
-        }
-    }
-}
-
-@Composable
-private fun Step(n: Int, title: Int) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-            Text("$n", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold), color = MaterialTheme.colorScheme.onPrimaryContainer)
-        }
-        Text(stringResource(title), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-    }
-}
-
-@Composable
-private fun PermissionCard(onGrant: () -> Unit) {
-    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.allow_nearby), style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                stringResource(R.string.permission_body),
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(16.dp))
-            Button(onClick = onGrant) { Text(stringResource(R.string.continue_)) }
-        }
-    }
-}
-
-@Composable
-private fun DeviceRow(device: ScannedDevice, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(56.dp))
+        },
+        more = {
+            if (networkAllowed && asked) InfoCard {
+                NoteRow(stringResource(R.string.via_phone_hotspot), stringResource(R.string.via_phone_hotspot_desc), onOtherWay) { Icon(Signs.wifi, null, Modifier.size(24.dp)) }
             }
-            Spacer(Modifier.size(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(device.name, style = MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.SignalCellularAlt, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(" " + stringResource(R.string.rssi_dbm, device.rssi), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, stringResource(R.string.connect))
-        }
-    }
+        },
+    )
 }

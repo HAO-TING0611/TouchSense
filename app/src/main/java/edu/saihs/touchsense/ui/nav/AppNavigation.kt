@@ -1,56 +1,46 @@
 package edu.saihs.touchsense.ui.nav
 
-import edu.saihs.touchsense.R
-import androidx.compose.ui.res.stringResource
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.unit.dp
-import edu.saihs.touchsense.ui.components.CircleIconButton
-import edu.saihs.touchsense.ui.components.FloatingNavToolbar
-import edu.saihs.touchsense.ui.components.MainTab
-import edu.saihs.touchsense.ui.device.AlertLevelsScreen
-import edu.saihs.touchsense.ui.device.DeviceScreen
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.ui.Modifier
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -61,42 +51,57 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import edu.saihs.touchsense.R
 import edu.saihs.touchsense.TouchSenseApp
-import edu.saihs.touchsense.ble.ConnectionState
-import edu.saihs.touchsense.ble.DeviceRepository
-import edu.saihs.touchsense.ble.TouchSenseService
-import edu.saihs.touchsense.model.WifiState
-import edu.saihs.touchsense.ui.connect.ConnectScreen
-import edu.saihs.touchsense.ui.connect.ConnectViewModel
+import edu.saihs.touchsense.link.ConnectionState
+import edu.saihs.touchsense.link.DeviceRepository
+import edu.saihs.touchsense.link.TouchSenseService
 import edu.saihs.touchsense.ui.alerts.AlertsScreen
 import edu.saihs.touchsense.ui.alerts.AlertsViewModel
+import edu.saihs.touchsense.ui.components.BAR_SIZE
+import edu.saihs.touchsense.ui.components.BarShade
+import edu.saihs.touchsense.ui.components.FloatingBar
+import edu.saihs.touchsense.ui.components.MainTab
+import edu.saihs.touchsense.ui.components.isWide
+import edu.saihs.touchsense.ui.connect.ConnectScreen
 import edu.saihs.touchsense.ui.detail.AlertDetailScreen
+import edu.saihs.touchsense.ui.developer.HardwareCheckScreen
+import edu.saihs.touchsense.ui.developer.HardwareCheckViewModel
 import edu.saihs.touchsense.ui.developer.LiveDataScreen
 import edu.saihs.touchsense.ui.developer.LiveDataViewModel
 import edu.saihs.touchsense.ui.developer.SensorViewModel
 import edu.saihs.touchsense.ui.developer.SensorViewScreen
+import edu.saihs.touchsense.ui.device.AlertLevelsScreen
+import edu.saihs.touchsense.ui.device.DeviceScreen
+import edu.saihs.touchsense.ui.device.GlovePageViewModel
+import edu.saihs.touchsense.ui.glove.GloveScreen
+import edu.saihs.touchsense.ui.glove.GloveViewModel
+import edu.saihs.touchsense.ui.glove.LiveFusion
+import edu.saihs.touchsense.ui.glove.loadFusionCalibration
 import edu.saihs.touchsense.ui.home.HomeScreen
 import edu.saihs.touchsense.ui.home.HomeViewModel
-import edu.saihs.touchsense.ui.settings.AlertLevelsSheet
 import edu.saihs.touchsense.ui.settings.DeveloperSheet
-import edu.saihs.touchsense.ui.settings.DeviceInfoSheet
+import edu.saihs.touchsense.ui.settings.DeviceViewModel
+import edu.saihs.touchsense.ui.settings.GraspSheet
 import edu.saihs.touchsense.ui.settings.LanguageSheet
-import edu.saihs.touchsense.ui.settings.SettingsMenuSheet
 import edu.saihs.touchsense.ui.settings.SettingsSheet
-import edu.saihs.touchsense.ui.settings.StatusSheet
 import edu.saihs.touchsense.ui.settings.VibrationSheet
 import edu.saihs.touchsense.ui.settings.WifiSheet
-import edu.saihs.touchsense.ui.settings.DeviceViewModel
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 
 @Serializable data object ConnectRoute : NavKey
 @Serializable data object HomeRoute : NavKey
 @Serializable data class AlertDetailRoute(val alertId: Long) : NavKey
-@Serializable data object AlertsRoute : NavKey
+/** [pulledUp]: with a swipe on Home, so it comes from below. */
+@Serializable data class AlertsRoute(val pulledUp: Boolean = false) : NavKey
 @Serializable data object DeviceRoute : NavKey
 @Serializable data object AlertLevelsRoute : NavKey
 @Serializable data object SensorViewRoute : NavKey
+/** The glove's picture in large; [details]: with the numbers for developers. */
+@Serializable data class GloveRoute(val details: Boolean) : NavKey
 @Serializable data object LiveDataRoute : NavKey
+@Serializable data object HardwareCheckRoute : NavKey
 
 @Composable
 private fun repository(): DeviceRepository =
@@ -117,7 +122,6 @@ fun AppNavigation() {
     val device by deviceVm.device.collectAsStateWithLifecycle()
     val connection by deviceVm.connection.collectAsStateWithLifecycle()
     val status by deviceVm.status.collectAsStateWithLifecycle()
-    val info by deviceVm.info.collectAsStateWithLifecycle()
     val userDisconnected by deviceVm.userDisconnected.collectAsStateWithLifecycle()
     val online = connection == ConnectionState.Connected
 
@@ -135,17 +139,6 @@ fun AppNavigation() {
         if (device != null) TouchSenseService.startIfReady(context)
         else sheet = null
     }
-    // Snapshots come over Wi-Fi: once the device is on the hotspot, make sure we may reach it.
-    val localNetLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) deviceVm.retrySnapshots()
-    }
-    val wifiUp = status?.wifiState == WifiState.CONNECTED
-    LaunchedEffect(wifiUp) {
-        if (wifiUp && context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
-            localNetLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-        }
-    }
-
     // Background service follows the user's Connect / Disconnect choice.
     LaunchedEffect(userDisconnected) { if (!userDisconnected) TouchSenseService.startIfReady(context) }
     val resources = LocalResources.current
@@ -174,37 +167,44 @@ fun AppNavigation() {
         if (backStack.lastOrNull() != route) backStack.add(route)
     }
     // Tabs: Home is always the root, so Back from Alerts / Device returns Home.
-    fun selectTab(tab: MainTab) {
+    fun selectTab(tab: MainTab, pulledUp: Boolean = false) {
         sheet = null
         while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
         when (tab) {
             MainTab.HOME -> Unit
-            MainTab.ALERTS -> backStack.add(AlertsRoute)
+            MainTab.ALERTS -> backStack.add(AlertsRoute(pulledUp))
             MainTab.DEVICE -> backStack.add(DeviceRoute)
         }
     }
     val currentTab = when (backStack.lastOrNull()) {
         HomeRoute -> MainTab.HOME
-        AlertsRoute -> MainTab.ALERTS
+        is AlertsRoute -> MainTab.ALERTS
         DeviceRoute -> MainTab.DEVICE
         else -> null
     }
 
-    // Every page draws its own header; the floating toolbar sits over the three main tabs.
-    val systemBars = WindowInsets.systemBars.asPaddingValues()
+    // The alerts on Home stay spread out while one of them is open, and are folded again once another tab has covered them.
+    var alertsSpread by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(currentTab) {
+        if (currentTab == MainTab.ALERTS || currentTab == MainTab.DEVICE) {
+            delay(200)
+            alertsSpread = false
+        }
+    }
+
+    // Every page draws its own top line. The bar with the three tabs floats over their pages, which leave room for it.
+    val wide = isWide()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val lift = navBottom + BAR_GAP
+    val back: () -> Unit = { backStack.removeLastOrNull() }
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = {
-            SnackbarHost(snackbar, Modifier.padding(bottom = if (currentTab != null) 88.dp else 0.dp))
-        },
+        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (currentTab != null && !wide) lift + BAR_SIZE else navBottom)) },
     ) { padding ->
-      Box(Modifier.fillMaxSize().padding(padding)) {
-        // Room for the toolbar (64 dp + 16 dp gap) on tab pages; just the nav bar elsewhere.
-        val pagePadding = PaddingValues(bottom = navBottom + if (currentTab != null) 96.dp else 0.dp)
-        // Pages without their own header (setup, developer tools) still need the status bar inset.
-        val barePadding = PaddingValues(top = systemBars.calculateTopPadding(), bottom = navBottom)
+      Box(Modifier.fillMaxSize().padding(padding).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
+        val tabPadding = if (wide) PaddingValues(start = BAR_GAP + BAR_SIZE, bottom = navBottom + BAR_GAP) else PaddingValues(bottom = lift + BAR_SIZE + BAR_GAP)
+        val pagePadding = PaddingValues(bottom = navBottom + BAR_GAP)
         NavDisplay(
             backStack = backStack,
             onBack = { backStack.removeLastOrNull() },
@@ -218,165 +218,135 @@ fun AppNavigation() {
             entryProvider = entryProvider {
                 entry<ConnectRoute> {
                     Page {
-                        val vm = repoViewModel { ConnectViewModel(it) }
-                        val state by vm.state.collectAsStateWithLifecycle()
                         ConnectScreen(
-                            state, vm::startScan, vm::stopScan, vm::select,
-                            onOpenSettings = { sheet = SettingsSheet.MENU },
-                            contentPadding = barePadding,
+                            onSelect = deviceVm::select,
+                            onOtherWay = { sheet = SettingsSheet.WIFI },
+                            onOpenLanguage = { sheet = SettingsSheet.LANGUAGE },
+                            contentPadding = pagePadding,
                         )
                     }
                 }
                 entry<HomeRoute> {
                     Page {
-                        val modes = (LocalContext.current.applicationContext as TouchSenseApp).container.modeStore
-                        val vm = repoViewModel { HomeViewModel(it, modes) }
+                        val vm = repoViewModel { HomeViewModel(it, LiveFusion(it, loadFusionCalibration(context))) }
                         val state by vm.state.collectAsStateWithLifecycle()
+                        val video by vm.video.collectAsStateWithLifecycle()
                         HomeScreen(
-                            state = state,
-                            onModeChange = vm::setMode,
+                            state, alertsSpread, video, vm.distance, vm.lens,
+                            onSwitch = deviceVm::setFunction,
+                            onOpenPicture = { open(GloveRoute(details = false)) },
+                            onShowPicture = vm::showPicture,
+                            onSpreadAlerts = { alertsSpread = it },
+                            onAlertsSeen = vm::alertsSeen,
                             onAlertClick = { backStack.add(AlertDetailRoute(it.id)) },
-                            onSeeAllAlerts = { selectTab(MainTab.ALERTS) },
+                            onSeeAllAlerts = { selectTab(MainTab.ALERTS, pulledUp = true) },
                             onDeviceClick = { selectTab(MainTab.DEVICE) },
                             onReconnect = vm::reconnect,
-                            contentPadding = pagePadding,
+                            contentPadding = tabPadding,
                         )
                     }
                 }
-                entry<AlertsRoute> {
+                entry<AlertsRoute>(metadata = { if (it.pulledUp) fromBelow() else emptyMap() }) {
                     Page {
                         val vm = repoViewModel { AlertsViewModel(it) }
                         val state by vm.state.collectAsStateWithLifecycle()
                         AlertsScreen(
-                            state,
+                            state, status.takeIf { connection == ConnectionState.Connected },
+                            onSeen = vm::seen,
                             onAlertClick = { backStack.add(AlertDetailRoute(it.id)) },
                             onDeleteAlert = { deviceVm.deleteAlert(it.id) },
                             onClearAll = { confirmClearAll = true },
-                            contentPadding = pagePadding,
+                            contentPadding = tabPadding,
                         )
                     }
                 }
                 entry<DeviceRoute> {
                     Page {
+                        val vm = repoViewModel { GlovePageViewModel(it) }
+                        val g by vm.state.collectAsStateWithLifecycle()
+                        val signal by vm.signal.collectAsStateWithLifecycle()
                         DeviceScreen(
-                            device, connection, status, info,
+                            g, signal, device,
                             onConnect = deviceVm::connect,
                             // Drops the link and clears the chosen device, which swaps back to the device list.
                             onDisconnect = deviceVm::forget,
                             onOpenLevels = { open(AlertLevelsRoute) },
                             onOpenSheet = { sheet = it },
-                            contentPadding = pagePadding,
+                            contentPadding = tabPadding,
                         )
                     }
                 }
-                entry<AlertLevelsRoute> {
-                    Page {
-                        AlertLevelsScreen(
-                            connection, status,
-                            onSave = deviceVm::setLevelsQuietly,
-                            onBack = { backStack.removeLastOrNull() },
-                            onOpenVibration = { sheet = SettingsSheet.VIBRATION },
-                            contentPadding = pagePadding,
-                        )
-                    }
-                }
+                entry<AlertLevelsRoute> { Page { AlertLevelsScreen(connection, status, onSave = deviceVm::setLevels, onBack = back, contentPadding = pagePadding) } }
                 entry<AlertDetailRoute> { key ->
                     Page {
                         val repo = repository()
                         val alert by remember(key.alertId) { repo.alert(key.alertId) }.collectAsStateWithLifecycle(null)
-                        AlertDetailScreen(
-                            alert,
-                            onBack = { backStack.removeLastOrNull() },
-                            onDelete = {
-                                backStack.removeLastOrNull()
-                                deviceVm.deleteAlert(key.alertId)
-                            },
-                            status = status.takeIf { online },
-                            contentPadding = pagePadding,
-                        )
+                        AlertDetailScreen(alert, back, onDelete = { back(); deviceVm.deleteAlert(key.alertId) }, contentPadding = pagePadding)
+                    }
+                }
+                entry<GloveRoute> { key ->
+                    Page {
+                        val vm = repoViewModel { GloveViewModel(it, LiveFusion(it, loadFusionCalibration(context))) }
+                        GloveScreen(vm, key.details, back, pagePadding)
                     }
                 }
                 entry<SensorViewRoute> {
                     Page {
                         val vm = repoViewModel { SensorViewModel(it) }
                         val state by vm.state.collectAsStateWithLifecycle()
-                        BackHeader({ backStack.removeLastOrNull() }) {
-                            SensorViewScreen(
-                                state, status, vm::togglePause,
-                                onSetUpWifi = { sheet = SettingsSheet.WIFI },
-                                contentPadding = PaddingValues(bottom = navBottom),
-                            )
-                        }
+                        SensorViewScreen(state, status, vm::togglePause, back, pagePadding)
                     }
                 }
                 entry<LiveDataRoute> {
                     Page {
                         val vm = repoViewModel { LiveDataViewModel(it) }
                         val state by vm.state.collectAsStateWithLifecycle()
-                        BackHeader({ backStack.removeLastOrNull() }) {
-                            LiveDataScreen(state, contentPadding = PaddingValues(bottom = navBottom))
-                        }
+                        LiveDataScreen(state, back, pagePadding)
+                    }
+                }
+                entry<HardwareCheckRoute> {
+                    Page {
+                        val vm = repoViewModel { HardwareCheckViewModel(it) }
+                        val state by vm.state.collectAsStateWithLifecycle()
+                        HardwareCheckScreen(state, online, vm::start, vm::testMotor, back, pagePadding)
                     }
                 }
             },
         )
+        if (!wide) AnimatedVisibility(currentTab != null, Modifier.align(Alignment.BottomCenter), fadeIn(), fadeOut()) { BarShade(Modifier.height(lift + BAR_SIZE + 24.dp)) }
         AnimatedVisibility(
             visible = currentTab != null,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+            enter = fadeIn() + if (wide) slideInHorizontally { -it } else slideInVertically { it },
+            exit = fadeOut() + if (wide) slideOutHorizontally { -it } else slideOutVertically { it },
+            modifier = if (wide) Modifier.align(Alignment.CenterStart).padding(start = BAR_GAP) else Modifier.align(Alignment.BottomCenter).padding(bottom = lift),
         ) {
-            FloatingNavToolbar(currentTab ?: MainTab.HOME, ::selectTab)
+            FloatingBar(currentTab ?: MainTab.HOME, { selectTab(it) })
         }
       }
     }
 
     val close = { sheet = null }
     when (sheet) {
-        SettingsSheet.MENU -> SettingsMenuSheet(
-            device, connection, status, onOpen = { sheet = it }, onDismiss = close,
-            languageOnly = backStack.lastOrNull() == ConnectRoute,
-        )
-        SettingsSheet.STATUS -> StatusSheet(
-            device, connection, status, info, userDisconnected, onOpen = { sheet = it },
-            // Same as Settings > Device: drops the link and returns to the device list.
-            onDisconnect = deviceVm::forget,
-            onDismiss = close,
-        )
-        SettingsSheet.LEVELS -> AlertLevelsSheet(connection, status, deviceVm::setLevels, onDismiss = close)
         SettingsSheet.VIBRATION -> VibrationSheet(
-            connection, status, deviceVm::setMotor, deviceVm::selfTest,
-            onOpenLevels = { open(AlertLevelsRoute) }, onDismiss = close,
+            connection, status, deviceVm::setMotor, deviceVm::setStrength, deviceVm::setBuzzer, deviceVm::selfTest,
+            onTestOne = { open(HardwareCheckRoute) }, onDismiss = close,
         )
-        SettingsSheet.WIFI -> WifiSheet(
-            connection, status, info?.savedSsid, deviceVm::setWifi, deviceVm::clearWifi, onDismiss = close,
-        )
-        SettingsSheet.DEVICE -> DeviceInfoSheet(
-            device, connection, status,
-            onConnect = deviceVm::connect,
-            // Drops the link and clears the chosen device, which swaps back to the device list.
-            onDisconnect = deviceVm::forget,
-            onClearHistory = { sheet = null; confirmClearAll = true },
-            onDismiss = close,
-        )
+        SettingsSheet.GRASP -> GraspSheet(connection, status, deviceVm::setNearDistance, onDismiss = close)
+        SettingsSheet.WIFI -> {
+            val signal by deviceVm.signal.collectAsStateWithLifecycle()
+            WifiSheet(device, connection, signal, deviceVm::signalTrace, deviceVm::drops, onSelect = deviceVm::select, onDismiss = close)
+        }
         SettingsSheet.LANGUAGE -> LanguageSheet(onDismiss = close)
         SettingsSheet.DEVELOPER -> DeveloperSheet(
             onSensorView = { open(SensorViewRoute) },
+            onGloveView = { open(GloveRoute(details = true)) },
             onLiveData = { open(LiveDataRoute) },
+            onHardwareCheck = { open(HardwareCheckRoute) },
             onDismiss = close,
         )
         null -> Unit
     }
 }
 
-/** Back button above a page that has no header of its own (developer tools). */
-@Composable
-private fun BackHeader(onBack: () -> Unit, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        CircleIconButton(
-            Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.cd_back), onBack,
-            Modifier.padding(start = 20.dp, top = 12.dp),
-        )
-        content()
-    }
-}
+/** Around the floating bar. */
+private val BAR_GAP = 12.dp

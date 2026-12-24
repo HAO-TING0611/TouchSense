@@ -67,8 +67,12 @@ fun shortTimestamp(
     return "${dayLabel(z.toLocalDate(), today, t)} ${z.format(DateTimeFormatter.ofPattern(t.timePattern, t.locale))}"
 }
 
+/** As short as it is still clear: the time alone for today, or when [dayKnown] because the day stands above the list. */
+fun shortWhen(millis: Long, t: DateTexts = DateTexts.English, dayKnown: Boolean = false, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): String {
+    val z = Instant.ofEpochMilli(millis).atZone(zone)
+    return if (dayKnown || z.toLocalDate() == today) z.format(DateTimeFormatter.ofPattern(t.timePattern, t.locale)) else shortTimestamp(millis, t, today, zone)
+}
+
 /** "December 12, 5:25:25 PM" / "12月12日 下午 5:25:25" */
 fun fullTimestamp(millis: Long, t: DateTexts = DateTexts.English, zone: ZoneId = ZoneId.systemDefault()): String =
     Instant.ofEpochMilli(millis).atZone(zone).format(DateTimeFormatter.ofPattern(t.fullPattern, t.locale))
-
-fun formatTemp(c: Float): String = "%.0f°C".format(Locale.ROOT, c)

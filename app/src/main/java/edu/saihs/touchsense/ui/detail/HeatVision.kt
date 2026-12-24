@@ -1,28 +1,39 @@
 package edu.saihs.touchsense.ui.detail
 
-import edu.saihs.touchsense.R
-import androidx.compose.ui.res.stringResource
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import edu.saihs.touchsense.R
+import edu.saihs.touchsense.ui.theme.Round
 import kotlin.math.floor
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 const val FRAME_W = 32
 const val FRAME_H = 24
@@ -47,9 +58,9 @@ fun ironColor(t: Float): Color = Color(ironLut[(t * 255).toInt().coerceIn(0, 255
 
 /**
  * Renders a 32x24 thermal frame (°C x100) bilinearly upscaled with the iron palette,
- * plus a ring on the hottest pixel. [mirror] flips it to match the wearer's view.
+ * plus a ring on the hottest pixel, or on the coldest one for a cold alert.
  */
-fun renderThermal(frame: ShortArray, scale: Int = 8, mirror: Boolean = true): Bitmap {
+fun renderThermal(frame: ShortArray, scale: Int = 8): Bitmap {
     require(frame.size == FRAME_W * FRAME_H)
     var lo = Float.MAX_VALUE
     var hi = -Float.MAX_VALUE
@@ -70,29 +81,41 @@ fun renderThermal(frame: ShortArray, scale: Int = 8, mirror: Boolean = true): Bi
             val t = temps[i] * (1 - dx) * (1 - dy) + temps[i + 1] * dx * (1 - dy) +
                 temps[i + FRAME_W] * (1 - dx) * dy + temps[i + FRAME_W + 1] * dx * dy
             val v = ((t - lo) / span * 255).toInt().coerceIn(0, 255)
-            px[y * w + (if (mirror) w - 1 - x else x)] = ironLut[v]
+            px[y * w + x] = ironLut[v]
         }
     }
     return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
 }
 
-/** Index of the hottest pixel in display coordinates (x, y), after mirroring. */
-fun hottestPixel(frame: ShortArray, mirror: Boolean = true): Pair<Int, Int> {
-    val i = frame.indices.maxBy { frame[it] }
-    val x = i % FRAME_W
-    return (if (mirror) FRAME_W - 1 - x else x) to i / FRAME_W
+/** Column and row of the hottest or coldest pixel. */
+private fun extremePixel(frame: ShortArray, coldest: Boolean): Pair<Int, Int> {
+    val i = if (coldest) frame.indices.minBy { frame[it] } else frame.indices.maxBy { frame[it] }
+    return i % FRAME_W to i / FRAME_W
+}
+
+/** A thermal image, and below it which color is how hot. */
+@Composable
+fun HeatVision(frame: ShortArray, modifier: Modifier = Modifier, markColdest: Boolean = false) = Column(modifier) {
+    HeatImage(frame, markColdest)
+    val lowest = remember(frame) { frame.min() / 100f }
+    val highest = remember(frame) { frame.max() / 100f }
+    Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        val type = MaterialTheme.typography.labelMedium
+        Text("${lowest.roundToInt()}°", style = type)
+        Spacer(Modifier.weight(1f).height(8.dp).background(Brush.horizontalGradient(List(8) { ironColor(it / 7f) }), Round.press))
+        Text("${highest.roundToInt()}°", style = type)
+    }
 }
 
 @Composable
-fun HeatVision(frame: ShortArray, modifier: Modifier = Modifier, mirror: Boolean = true) {
-    val image = remember(frame, mirror) { renderThermal(frame, mirror = mirror).asImageBitmap() }
-    val hot = remember(frame, mirror) { hottestPixel(frame, mirror) }
+private fun HeatImage(frame: ShortArray, markColdest: Boolean) {
+    val image = remember(frame) { renderThermal(frame).asImageBitmap() }
+    val mark = remember(frame, markColdest) { extremePixel(frame, markColdest) }
     val description = stringResource(R.string.cd_thermal_image)
     Canvas(
-        modifier
+        Modifier
             .fillMaxWidth()
             .aspectRatio(FRAME_W / FRAME_H.toFloat())
-            .clip(RoundedCornerShape(24.dp))
             .semantics { contentDescription = description },
     ) {
         drawImage(
@@ -101,7 +124,7 @@ fun HeatVision(frame: ShortArray, modifier: Modifier = Modifier, mirror: Boolean
             dstOffset = IntOffset.Zero,
             filterQuality = FilterQuality.Medium,
         )
-        val c = Offset((hot.first + 0.5f) * size.width / FRAME_W, (hot.second + 0.5f) * size.height / FRAME_H)
+        val c = Offset((mark.first + 0.5f) * size.width / FRAME_W, (mark.second + 0.5f) * size.height / FRAME_H)
         drawCircle(Color.Black.copy(alpha = 0.5f), 7.dp.toPx(), c, style = Stroke(3.dp.toPx()))
         drawCircle(Color.White, 7.dp.toPx(), c, style = Stroke(1.5.dp.toPx()))
     }

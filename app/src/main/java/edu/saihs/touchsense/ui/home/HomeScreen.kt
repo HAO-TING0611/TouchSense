@@ -1,346 +1,256 @@
 package edu.saihs.touchsense.ui.home
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCut
-import androidx.compose.material.icons.rounded.Sensors
-import androidx.compose.material.icons.rounded.SensorsOff
-import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import edu.saihs.touchsense.R
-import edu.saihs.touchsense.ble.ConnectionState
-import edu.saihs.touchsense.data.SensingMode
+import edu.saihs.touchsense.fusion.FusionCalib
+import edu.saihs.touchsense.link.ConnectionState
+import edu.saihs.touchsense.link.Distance
 import edu.saihs.touchsense.model.Alert
-import edu.saihs.touchsense.model.DeviceStatus
-import edu.saihs.touchsense.model.Severity
-import edu.saihs.touchsense.model.WifiState
-import edu.saihs.touchsense.ui.alerts.EmptyAlerts
-import edu.saihs.touchsense.ui.components.AlertRow
-import edu.saihs.touchsense.ui.components.HeatScale
+import edu.saihs.touchsense.model.Direction
+import edu.saihs.touchsense.model.GloveFunction
+import edu.saihs.touchsense.model.SharpState
+import edu.saihs.touchsense.model.SharpStatus
+import edu.saihs.touchsense.ui.components.AppName
+import edu.saihs.touchsense.ui.components.CardPage
+import edu.saihs.touchsense.ui.components.InfoCard
+import edu.saihs.touchsense.ui.components.LinkSigns
+import edu.saihs.touchsense.ui.components.MARGIN
+import edu.saihs.touchsense.ui.components.MainCard
+import edu.saihs.touchsense.ui.components.NoteRow
 import edu.saihs.touchsense.ui.components.SampleData
-import edu.saihs.touchsense.ui.components.outlined
-import edu.saihs.touchsense.ui.components.severityIcon
-import edu.saihs.touchsense.ui.components.severityName
-import edu.saihs.touchsense.ui.theme.AppTheme
-import edu.saihs.touchsense.ui.theme.ToneColors
+import edu.saihs.touchsense.ui.components.SectionHead
+import edu.saihs.touchsense.ui.components.Signs
+import edu.saihs.touchsense.ui.components.TextAction
+import edu.saihs.touchsense.ui.components.TopLine
+import edu.saihs.touchsense.ui.components.functionIcon
+import edu.saihs.touchsense.ui.components.rememberPullUp
+import edu.saihs.touchsense.ui.glove.Fault
+import edu.saihs.touchsense.ui.glove.FeltLine
+import edu.saihs.touchsense.ui.glove.GlovePicture
+import edu.saihs.touchsense.ui.glove.GloveState
+import edu.saihs.touchsense.ui.glove.GloveVideo
+import edu.saihs.touchsense.ui.glove.Lens
+import edu.saihs.touchsense.ui.glove.MarkedPicture
+import edu.saihs.touchsense.ui.glove.OfflineCard
+import edu.saihs.touchsense.ui.glove.Readings
+import edu.saihs.touchsense.ui.glove.SightPicture
+import edu.saihs.touchsense.ui.glove.TAG_ROOM
+import edu.saihs.touchsense.ui.glove.Trouble
+import edu.saihs.touchsense.ui.glove.faultsOf
+import edu.saihs.touchsense.ui.glove.headline
+import edu.saihs.touchsense.ui.glove.rememberWarning
+import edu.saihs.touchsense.ui.theme.Round
+import edu.saihs.touchsense.ui.theme.Sight
 import edu.saihs.touchsense.ui.theme.TouchSenseTheme
-import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
+/** What is in front of the hand now; below it the glove's three functions and the newest alerts. */
 @Composable
 fun HomeScreen(
     state: HomeUiState,
-    onModeChange: (SensingMode) -> Unit,
+    alertsSpread: Boolean,
+    video: GloveVideo<MarkedPicture>,
+    distance: StateFlow<Distance?>,
+    lens: Lens,
+    onSwitch: (GloveFunction, Boolean) -> Unit,
+    onOpenPicture: () -> Unit,
+    onShowPicture: () -> Unit,
+    onSpreadAlerts: (Boolean) -> Unit,
+    onAlertsSeen: () -> Unit,
     onAlertClick: (Alert) -> Unit,
     onSeeAllAlerts: () -> Unit,
     onDeviceClick: () -> Unit,
     onReconnect: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp)
-            .padding(top = 16.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        DeviceChip(state.deviceName, state.connection, state.status?.batteryPercent, onDeviceClick)
-
-        ModeSwitch(state.mode, onModeChange)
-
-        AnimatedContent(state.mode, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "mode") { mode ->
-            when (mode) {
-                SensingMode.TEMPERATURE -> LiveHeatCard(state.connection, state.status, onReconnect)
-                SensingMode.SHARP -> SharpCard()
+    val g = state.glove
+    val spread = alertsSpread && state.recent.size > 1
+    // While the alerts are folded, a swipe up only scrolls.
+    val pull = rememberPullUp(spread, onSeeAllAlerts)
+    CardPage(
+        contentPadding,
+        top = { NameAndSigns(g, onDeviceClick) },
+        main = { if (g.connected || g.pausing) Now(g, video, distance, lens, onOpenPicture, onShowPicture, onDeviceClick) else OfflineCard(g, onReconnect) },
+        more = {
+            Functions(g, onSwitch)
+            if (state.recent.isNotEmpty()) AlertStack(state.recent, state.new, state.count, spread, onSpreadAlerts, pull, onAlertsSeen, onAlertClick, onSeeAllAlerts)
+            else Column {
+                SectionHead(stringResource(R.string.alerts), Modifier.heightIn(min = 48.dp))
+                if (state.loaded) NoAlertsYet()
             }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatTile(stringResource(R.string.stat_alerts_7d), "${state.weekCount}", null, Modifier.weight(1f))
-            StatTile(
-                stringResource(R.string.stat_peak_week),
-                state.weekPeakC?.let { "${it.roundToInt()}°" } ?: "—",
-                state.weekPeakC?.let { AppTheme.extended.critical.onContainer },
-                Modifier.weight(1f),
-            )
-            StatTile(stringResource(R.string.battery), state.status?.batteryPercent?.let { "$it%" } ?: "—", null, Modifier.weight(1f))
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.recent_alerts),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    modifier = Modifier.weight(1f),
-                )
-                if (state.recent.isNotEmpty()) {
-                    TextButton(onClick = onSeeAllAlerts) {
-                        Text(stringResource(R.string.see_all))
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp))
-                    }
-                }
-            }
-            when {
-                state.recent.isNotEmpty() -> state.recent.forEach { AlertRow(it, { onAlertClick(it) }) }
-                state.loaded -> EmptyAlerts(Modifier.fillMaxWidth())
-            }
-        }
-    }
+        },
+        pull = pull,
+    )
 }
 
-// ---------------------------------------------------------------- Device chip
-
+/** Name at the left, link and battery at the right: one slim line, so that the picture can begin right below it. */
 @Composable
-private fun DeviceChip(name: String?, connection: ConnectionState, battery: Int?, onClick: () -> Unit) {
-    val connected = connection == ConnectionState.Connected
-    val ext = AppTheme.extended
-    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLowest) {
-        Row(
-            Modifier.padding(start = 6.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                Modifier.size(38.dp).clip(CircleShape).background(if (connected) ext.active.container else ext.inactive.container),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (connected) Icons.Rounded.Sensors else Icons.Rounded.SensorsOff, null, Modifier.size(20.dp),
-                    tint = if (connected) ext.active.accent else ext.inactive.onContainer,
-                )
-            }
-            Column {
-                Text(name ?: stringResource(R.string.app_name), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (connected) ext.active.accent else ext.inactive.accent))
-                    val text = when (connection) {
-                        ConnectionState.Connected -> stringResource(R.string.val_connected) + (battery?.let { " · $it%" } ?: "")
-                        ConnectionState.Connecting -> stringResource(R.string.connecting)
-                        else -> stringResource(R.string.conn_not_connected)
-                    }
-                    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
+private fun NameAndSigns(g: GloveState, onClick: () -> Unit) = TopLine(start = 16.dp) {
+    AppName(Modifier.weight(1f), g.connection)
+    LinkSigns(
+        g, Modifier.clip(Round.press).clickable(role = Role.Button, onClickLabel = stringResource(R.string.nav_device), onClick = onClick)
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+    )
 }
 
-// ---------------------------------------------------------------- Mode switch
+// ---------------------------------------------------------------- What the glove sees
+
+/** Labels on this picture; the page with the large one shows them all. */
+private const val LABELS = 3
 
 @Composable
-private fun ModeSwitch(mode: SensingMode, onChange: (SensingMode) -> Unit) {
-    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ModeButton(Icons.Rounded.Thermostat, stringResource(R.string.mode_temperature), mode == SensingMode.TEMPERATURE, { onChange(SensingMode.TEMPERATURE) }, Modifier.weight(1f))
-        ModeButton(Icons.Rounded.ContentCut, stringResource(R.string.mode_sharp), mode == SensingMode.SHARP, { onChange(SensingMode.SHARP) }, Modifier.weight(1f))
-    }
-}
-
-/** Big card per sensing mode: filled when selected, outlined otherwise. */
-@Composable
-private fun ModeButton(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun Now(g: GloveState, video: GloveVideo<MarkedPicture>, distance: StateFlow<Distance?>, lens: Lens, onOpen: () -> Unit, onShowPicture: () -> Unit, onFault: () -> Unit) {
+    val resting = g.status?.cameraOff == true
+    val live = (video as? GloveVideo.Live)?.takeIf { !resting }
+    val h = headline(g, live?.takeIf { it.ageS == 0 }?.picture?.scene)
+    val warning = rememberWarning(g, h)
     val c = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) c.primary else c.surfaceContainerLowest, label = "bg")
-    val fg by animateColorAsState(if (selected) c.onPrimary else c.onSurface, label = "fg")
-    val shape = RoundedCornerShape(28.dp)
-    Column(
-        modifier
-            .height(156.dp)
-            .clip(shape)
-            .background(bg)
-            .then(if (selected) Modifier else Modifier.outlined(c.outlineVariant, shape = shape))
-            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .padding(16.dp),
-    ) {
-        Box(
-            Modifier.size(52.dp).clip(CircleShape).background(if (selected) c.onPrimary else c.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, Modifier.size(28.dp), tint = if (selected) c.primary else c.onPrimaryContainer) }
-        Spacer(Modifier.weight(1f))
-        Text(label, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 21.sp), color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            stringResource(if (selected) R.string.mode_in_use else R.string.mode_tap_to_switch),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (selected) fg.copy(alpha = 0.85f) else c.onSurfaceVariant,
-        )
-    }
-}
-
-// ---------------------------------------------------------------- Live heat
-
-private fun levelOf(t: Float, s: DeviceStatus): Severity? = when {
-    t >= s.criticalC -> Severity.CRITICAL
-    t >= s.warningC -> Severity.WARNING
-    t >= s.triggerC -> Severity.CAUTION
-    else -> null
-}
-
-/** Live hottest-spot temperature, what it means, and how far it is from the next level. */
-@Composable
-private fun LiveHeatCard(connection: ConnectionState, status: DeviceStatus?, onReconnect: () -> Unit) {
-    val ext = AppTheme.extended
-    val connected = connection == ConnectionState.Connected
-    val s = status.takeIf { connected }
-    val hottest = s?.takeIf { it.sensorOk }?.let { maxOf(it.peakLeftC, it.peakRightC) }
-    val level = if (s != null && hottest != null) levelOf(hottest, s) else null
-    val tone: ToneColors = when {
-        hottest == null -> ext.inactive
-        level == null -> ext.active
-        else -> ext.severity(level)
-    }
-    val container by animateColorAsState(if (hottest == null) MaterialTheme.colorScheme.surfaceContainerLowest else tone.container, label = "heat")
-    Surface(
-        onClick = onReconnect,
-        // Only tappable when the link is down; "Connecting" is already trying.
-        enabled = connection != ConnectionState.Connected && connection != ConnectionState.Connecting,
-        shape = RoundedCornerShape(32.dp),
-        color = container,
-        contentColor = tone.onContainer,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(
-                    when {
-                        hottest == null -> Icons.Rounded.SensorsOff
-                        level == null -> Icons.Rounded.CheckCircle
-                        else -> severityIcon(level)
-                    },
-                    null, Modifier.size(20.dp), tint = tone.accent,
-                )
-                Text(
-                    when {
-                        connection == ConnectionState.Connecting -> stringResource(R.string.connecting)
-                        !connected -> stringResource(R.string.hero_offline)
-                        hottest == null -> stringResource(R.string.hero_waiting)
-                        level == Severity.CRITICAL -> stringResource(R.string.level_critical)
-                        level == Severity.WARNING -> stringResource(R.string.level_warning)
-                        level == Severity.CAUTION -> stringResource(R.string.level_caution)
-                        else -> stringResource(R.string.level_safe)
-                    }.uppercase(),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    letterSpacing = 1.sp,
-                )
-            }
-            if (hottest != null) {
-                Text(
-                    "${hottest.roundToInt()}°C",
-                    style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 64.sp, lineHeight = 68.sp),
-                )
-            }
-            Text(
-                when (connection) {
-                    ConnectionState.Connected -> stringResource(R.string.hottest_spot_live)
-                    ConnectionState.Connecting -> stringResource(R.string.hero_waiting)
-                    else -> stringResource(R.string.hero_tap_reconnect)
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = tone.onContainer.copy(alpha = 0.8f),
+    MainCard(color = warning?.solid ?: c.surfaceContainerLowest, contentColor = warning?.onSolid ?: c.onSurface) {
+        if (video != GloveVideo.Hidden) SightPicture(video, live?.picture?.bitmap?.let { it.width / it.height.toFloat() }, resting, distance) {
+            GlovePicture(
+                it, lens, g.status, LABELS,
+                Modifier.fillMaxSize().clickable(onClickLabel = stringResource(R.string.cd_open_glove_view), role = Role.Button, onClick = onOpen),
+                topRight = if (live?.ageS == 0) Size(60f, 60f) else TAG_ROOM,
             )
-            if (s != null) {
-                HeatScale(hottest, s.triggerC, s.warningC, s.criticalC)
-                if (hottest != null) {
-                    Text(
-                        when (level) {
-                            null -> stringResource(R.string.below_caution, (s.triggerC - hottest).roundToInt(), s.triggerC.roundToInt())
-                            else -> {
-                                val base = when (level) { Severity.CRITICAL -> s.criticalC; Severity.WARNING -> s.warningC; Severity.CAUTION -> s.triggerC }
-                                stringResource(R.string.above_level, (hottest - base).roundToInt(), stringResource(severityName(level)).lowercase())
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                    )
-                }
+            // Things to grasp are mostly low in the picture; up here it hides the least.
+            if (live?.ageS == 0) Box(Modifier.align(Alignment.TopEnd).padding(12.dp).size(40.dp).background(Sight.ground.copy(alpha = 0.72f), Round.press), Alignment.Center) {
+                Icon(Signs.enlarge, null, Modifier.size(19.dp), tint = Sight.on)
             }
         }
+        Readings(g, h, warning)
+        if (warning != null) FeltLine(g, h)
+        else if (video == GloveVideo.Hidden) TextAction(stringResource(R.string.show_picture), onShowPicture, Modifier.padding(start = 10.dp, bottom = 6.dp))
     }
+    Trouble(g, video, onFault)
 }
 
+// ---------------------------------------------------------------- What a finger can switch
+
 @Composable
-private fun SharpCard() {
-    Surface(
-        shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
+private fun Functions(g: GloveState, onSwitch: (GloveFunction, Boolean) -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(horizontal = MARGIN).height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
+        for (f in GloveFunction.entries) {
+            val on = g.on(f)
+            FunctionPill(f, on, f in g.pending, if (on == true) held(f, g) else null, g.connected, { onSwitch(f, it) }, Modifier.weight(1f).fillMaxHeight())
+        }
+    }
+
+/** Why a function that is switched on does nothing now. */
+private fun held(f: GloveFunction, g: GloveState): Int? {
+    val faults = faultsOf(g)
+    val s = g.status
+    return when (f) {
+        GloveFunction.TEMPERATURE -> R.string.switch_paused.takeIf { Fault.NO_THERMAL in faults || Fault.THERMAL_OFF in faults }
+        GloveFunction.GRASP -> R.string.switch_paused.takeIf { s?.distanceOk == false }
+        GloveFunction.SHARP -> when {
+            g.sharpProblem != null || g.sharp?.state == SharpState.LOW_BATTERY || s?.distanceOk == false -> R.string.switch_paused
+            g.sharp?.state == SharpState.STARTING -> R.string.switch_starting
+            else -> null
+        }
+    }.takeIf { g.connected }
+}
+
+/**
+ * One function of the glove; the whole pill is the switch. Switched on it is raised and its sign stands on teal; switched
+ * off it lies flat. Below its name stands a word only when something is different from what the switch says; there is room
+ * for it, so that nothing on the page moves.
+ */
+@Composable
+private fun FunctionPill(f: GloveFunction, on: Boolean?, pending: Boolean, held: Int?, linked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme
+    // The glove mostly answers at once; only a slow answer needs a word.
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(pending) { slow = false; if (pending) { delay(600); slow = true } }
+    val word = when { slow -> R.string.switch_sending; on == false -> R.string.switch_off; pending -> null; else -> held }
+    val works = on == true && held == null
+    val ground by animateColorAsState(if (on == true) c.surfaceBright else c.surfaceContainer, label = "pill")
+    val capsule by animateColorAsState(
+        when { on != true -> c.surfaceContainer; slow -> c.primaryContainer; works -> c.primary; else -> c.surfaceContainer }, label = "capsule",
+    )
+    val sign = when { on != true || !works -> c.onSurfaceVariant; slow -> c.onPrimaryContainer; else -> c.onPrimary }
+    Column(
+        modifier.graphicsLayer { alpha = if (on == null) 0.6f else 1f }.clip(Round.press).background(ground)
+            .toggleable(value = on == true, enabled = linked && on != null, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 76.dp).padding(horizontal = 8.dp, vertical = if (word == null) 9.dp else 5.dp),
+        Arrangement.Center, Alignment.CenterHorizontally,
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(
-                Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.ContentCut, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
-            Text(stringResource(R.string.sharp_title), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold))
-            Text(stringResource(R.string.sharp_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Box(Modifier.size(48.dp, if (word == null) 28.dp else 24.dp).background(if (on == true) capsule else Color.Transparent, Round.press), Alignment.Center) { Icon(functionIcon(f), null, Modifier.size(21.dp), tint = sign) }
+        val name = stringResource(functionName(f))
+        val style = MaterialTheme.typography.labelMedium
+        // It gets smaller before it breaks inside a word.
+        Text(
+            name, Modifier.padding(top = if (word == null) 3.dp else 1.dp), color = if (works) c.onSurface else c.onSurfaceVariant, textAlign = TextAlign.Center, style = style,
+            maxLines = if (' ' in name) 2 else 1, autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+        )
+        if (word != null) Text(stringResource(word), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), color = c.onSurfaceVariant, maxLines = 1)
     }
+}
+
+fun functionName(f: GloveFunction) = when (f) {
+    GloveFunction.TEMPERATURE -> R.string.function_temperature
+    GloveFunction.GRASP -> R.string.function_grasp
+    GloveFunction.SHARP -> R.string.function_sharp
 }
 
 @Composable
-private fun StatTile(label: String, value: String, valueColor: Color?, modifier: Modifier = Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(value, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = valueColor ?: MaterialTheme.colorScheme.onSurface)
-        }
-    }
+private fun NoAlertsYet() = InfoCard {
+    NoteRow(stringResource(R.string.no_alerts_yet), stringResource(R.string.no_alerts_body)) { Icon(Signs.bell, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
-
-private val previewStatus = DeviceStatus(
-    batteryPercent = 75, charging = false, sensorOk = true, timeSynced = true,
-    wifiState = WifiState.CONNECTED, dutyLeft = 0, dutyRight = 0, peakLeftC = 34f, peakRightC = 28f,
-    triggerC = 50f, leftMotorEnabled = true, rightMotorEnabled = true, hotLeft = 0, hotRight = 0,
-    warningC = 70f, criticalC = 90f,
-)
 
 @Preview(showSystemUi = true)
 @Composable
-private fun HomePreview() = TouchSenseTheme(dynamicColor = false) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+private fun HomePreview() = TouchSenseTheme {
+    Surface(color = MaterialTheme.colorScheme.background) {
         HomeScreen(
-            HomeUiState(ConnectionState.Connected, previewStatus, "Touch Sensor-3F2A", SensingMode.TEMPERATURE, SampleData.alerts.take(2), 5, 100f, loaded = true),
-            {}, {}, {}, {}, {},
+            HomeUiState(
+                GloveState(ConnectionState.Connected, SampleData.status, GloveFunction.entries.toSet(), SharpStatus(SharpState.WATCHING), nearestCm = 23, direction = Direction.LEFT, signalBars = 3),
+                recent = SampleData.alerts, new = 3, count = 22, loaded = true,
+            ),
+            alertsSpread = false,
+            GloveVideo.Waiting, MutableStateFlow(null), Lens(FusionCalib.Camera(640, 480, 500.0, 500.0, 319.5, 239.5, DoubleArray(5), true)),
+            { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {},
         )
     }
 }

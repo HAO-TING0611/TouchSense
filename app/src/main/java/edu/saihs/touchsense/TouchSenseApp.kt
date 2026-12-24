@@ -1,11 +1,8 @@
 package edu.saihs.touchsense
 
 import android.app.Application
-import edu.saihs.touchsense.ble.BleClient
-import edu.saihs.touchsense.ble.DeviceRepository
-import edu.saihs.touchsense.ble.SnapshotClient
+import edu.saihs.touchsense.link.DeviceRepository
 import edu.saihs.touchsense.data.AppDatabase
-import edu.saihs.touchsense.data.ModeStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,10 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 class AppContainer(app: Application) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val database = AppDatabase.create(app)
-    val bleClient = BleClient(app)
-    val snapshotClient = SnapshotClient(app)
-    val repository = DeviceRepository(app, bleClient, database.alertDao(), appScope, snapshotClient)
-    val modeStore = ModeStore(app)
+    val repository = DeviceRepository(app, database.alertDao(), appScope)
 }
 
 class TouchSenseApp : Application() {
