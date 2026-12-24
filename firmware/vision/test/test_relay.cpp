@@ -193,7 +193,7 @@ static void embedded_test_page_is_up_to_date() {      // 改了 web/test.html �
 }
 
 int main(int argc, char** argv) {
-  vectorDir = argc > 1 ? argv[1] : "../../../../ESP_AP_Guider/protocol/vectors";
+  vectorDir = argc > 1 ? argv[1] : "../../../protocol/vectors";
 #define T(f) {#f, f}
   struct { const char* name; void (*f)(); } all[] = {T(sensor_packets_reach_the_phone_unchanged), T(phone_messages_reach_the_sensor_with_crc),
     T(camera_settings_are_checked), T(heartbeat_goes_both_ways_at_5_hz), T(noise_and_lost_packets), T(websocket_and_jpeg_helpers),

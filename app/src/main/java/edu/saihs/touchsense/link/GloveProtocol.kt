@@ -9,8 +9,7 @@ import kotlin.math.roundToInt
 
 /**
  * Control messages on WebSocket 81 and the video on WebSocket 82 (protocol version 1). The spec is
- * `protocol/PROTOCOL.md` in the ESP_AP_Guider repo; the glove's copy is
- * firmware/sensor/src/core/protocol.h. Everything is little-endian; temperatures are °C x100.
+ * `protocol/PROTOCOL.md`; the glove's copy is firmware/sensor/src/core/protocol.h. Everything is little-endian; temperatures are °C x100.
  */
 object GloveProtocol {
     const val VERSION = 1

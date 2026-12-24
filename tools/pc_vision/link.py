@@ -1,4 +1,4 @@
-"""手套連線：WebSocket 81（控制）與 82（影像），協定見 ESP_AP_Guider/protocol/PROTOCOL.md。
+"""手套連線：WebSocket 81（控制）與 82（影像），協定見 protocol/PROTOCOL.md。
 
 這裡只扮演「手機」。只用 Python 標準函式庫。
 """

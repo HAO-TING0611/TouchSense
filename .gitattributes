@@ -1,0 +1,8 @@
+# Same line ends on every computer, also when the code is downloaded as a ZIP
+* text=auto
+*.bat text eol=crlf
+*.cmd text eol=crlf
+gradlew text eol=lf
+*.bin binary
+*.onnx binary
+*.ttf binary

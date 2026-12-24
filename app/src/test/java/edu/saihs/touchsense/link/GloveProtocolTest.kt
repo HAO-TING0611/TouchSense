@@ -12,7 +12,7 @@ import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Bytes are the test vectors in ESP_AP_Guider/protocol/vectors, without the UART start marker and CRC. */
+/** Bytes are the test vectors in protocol/vectors, without the UART start marker and CRC. */
 class GloveProtocolTest {
     private fun hex(s: String) = s.split(" ").map { it.toInt(16).toByte() }.toByteArray()
 

@@ -1,165 +1,194 @@
-# Touch Sense
+<div align="center">
 
-A wearable that feels heat before you touch it. An ESP32-S3 with an MLX90640
-thermal camera buzzes a left or right vibration motor when something hot is
-nearby, and an Android app shows the device status and alert history.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/logo-dark.svg">
+  <img src="docs/readme/logo.svg" width="280" alt="觸見 TouchSense">
+</picture>
 
-The new glove uses two boards ([`firmware/sensor`](firmware/sensor) and
-[`firmware/vision`](firmware/vision)). **The app connects to these over Wi-Fi and no longer
-talks to the Bluetooth firmware in `firmware/TouchSense`.**
+### 在觸碰前預知危險
 
-| Folder | What |
-|---|---|
-| [`firmware/sensor`](firmware/sensor), [`firmware/vision`](firmware/vision) | Firmware of the new glove (sensor board and camera board) |
-| [`firmware/TouchSense`](firmware/TouchSense) | Older one-board ESP32-S3 sketch with Bluetooth (build notes, modules, nRF Connect testing) |
-| [`app`](app) | Android app (Kotlin, Jetpack Compose, Material 3 with its own colors and shapes) |
-| [`docs/app-link.md`](docs/app-link.md) | How the app connects to the glove, what it shows, and how it should look |
-| [`tools/fake_glove`](tools/fake_glove) | Simulated glove for testing the app without hardware |
-| [`tools/glove_model`](tools/glove_model) | Turns the CAD model of the glove into the line model in the app |
-| [`docs/protocol.md`](docs/protocol.md) | Bluetooth protocol of the older firmware |
+<img src="docs/readme/hero.webp" width="100%" alt="戴著觸見的手停在一杯熱飲前：杯子被框起來，標著 62°，手背的馬達正在震動">
 
-## Screenshots
+<sub>電腦繪製的示意圖，手套的外型是設計中的下一版。</sub>
 
-| First start | Now | Now, while the glove warns |
-|:---:|:---:|:---:|
-| <img src="docs/screenshots/setup.png" width="220" alt="First start: the glove as a line drawing, and one button to connect it"> | <img src="docs/screenshots/home.png" width="220" alt="Now: the glove's picture with the object to grasp and its hot part marked, temperature and distance, three switches, a pile with the new alerts"> | <img src="docs/screenshots/home_warning.png" width="220" alt="Now while the glove warns: the card with the numbers has the color of the danger"> |
-| **What the glove sees** | **Alerts** | **One alert** |
-| <img src="docs/screenshots/picture.png" width="220" alt="The picture, large: white corners on the object the hand reaches for, its hot part tinted, and buttons for the thermal and distance views"> | <img src="docs/screenshots/alerts.png" width="220" alt="All alerts, with filters by kind"> | <img src="docs/screenshots/alert_detail.png" width="220" alt="One alert with its heat map"> |
-| **Glove** | **One part** | **When to warn** |
-| <img src="docs/screenshots/device.png" width="220" alt="Glove: a line model of the glove, its parts and the settings"> | <img src="docs/screenshots/device_part.png" width="220" alt="The thermal camera taken out of the glove, with its values around it"> | <img src="docs/screenshots/alert_levels.png" width="220" alt="The temperatures at which the glove warns, on one band"> |
+東西燙不燙，用看的看不出來。觸見是戴在手上的感測手套：手碰到東西之前，它先看前方的溫度、距離和尖銳物，有危險就震動提醒，也能用震動指出要拿的東西在哪一邊。
 
-All show the app on the simulated glove; the scenes in the glove's picture are computer-made. The app has a dark look, too.
+**溫度警示 · 輔助抓取 · 尖銳物警示 · 手機即時畫面**
 
-## Quick start
+溫度和距離由手套自己判斷，沒有手機也會提醒。尖銳物由手機辨識，相機畫面不存檔、不上傳。
 
-1. Flash both boards: see the README in [`firmware/sensor`](firmware/sensor) and [`firmware/vision`](firmware/vision).
-2. Build and run the app: `./gradlew :app:installDebug` (Android 16+).
-3. In the app, tap **Connect** and choose the glove in Android's dialog.
+[看實際畫面](#看實際畫面) · [怎麼運作](#怎麼運作) · [安裝 App](#安裝-app) · [燒錄韌體](#燒錄韌體) · [沒有手套也能試](#沒有手套也能試) · [目前狀態](#目前狀態) · [授權](#授權與來源)
 
-No glove at hand? Run `python tools/fake_glove/fake_glove.py`, tap **Phone hotspot or the same Wi-Fi** in the emulator
-and enter the address `10.0.2.2`.
+![Android 16 以上](https://img.shields.io/badge/Android-16%2B-0A7580?style=flat-square)
+![硬體 ESP32-S3](https://img.shields.io/badge/%E7%A1%AC%E9%AB%94-ESP32--S3-0A7580?style=flat-square)
+![韌體 0.2.0](https://img.shields.io/badge/%E9%9F%8C%E9%AB%94-0.2.0-0A7580?style=flat-square)
+![通訊協定 v1](https://img.shields.io/badge/%E9%80%9A%E8%A8%8A%E5%8D%94%E5%AE%9A-v1-0A7580?style=flat-square)
+[![程式碼 MIT](https://img.shields.io/badge/%E7%A8%8B%E5%BC%8F%E7%A2%BC-MIT-0A7580?style=flat-square)](LICENSE)
 
-## Wiring (older one-board version)
+<a href="#安裝-app"><img src="docs/readme/button-app.svg" height="48" alt="安裝 App"></a>
+&nbsp;
+<a href="#燒錄韌體"><img src="docs/readme/button-firmware.svg" height="48" alt="燒錄韌體"></a>
+&nbsp;
+<a href="protocol/PROTOCOL.md"><img src="docs/readme/button-protocol.svg" height="48" alt="通訊協定"></a>
 
-### Parts
+</div>
 
-| Part | Notes |
-|---|---|
-| ESP32-S3 dev board | Any ESP32-S3 board (e.g. ESP32-S3-DevKitC-1) |
-| MLX90640 breakout | 55° or 110° FOV, **3.3 V** |
-| 2 × coin / ERM vibration motors | 3 V, ~60–100 mA each |
-| 2 × motor drivers | a "vibration motor module" **or** your own transistor switch (below) |
-| Wires | keep I²C wires short (< 10–15 cm) |
+> [!WARNING]
+> 觸見是原型，不是防護用具。感測器和辨識都可能漏掉危險，不要用它代替隔熱手套或平常的小心。
 
-### Pin summary
+## 看實際畫面
+
+<table>
+<tr>
+<td width="25%" align="center" valign="top"><img src="docs/screenshots/now.webp" width="100%" alt="主頁：蘋果有白色框角，刀子有紫色框，下面寫著刀子、33 公分"><br><b>抓取和尖銳物</b><br><sub>白色框角是手要拿的東西，紫色框是尖銳物</sub></td>
+<td width="25%" align="center" valign="top"><img src="docs/screenshots/warning.webp" width="100%" alt="主頁：杯子的燙處有橘色輪廓，下面的卡片變成橘色，寫著 62°、很燙、24 公分"><br><b>高溫警示</b><br><sub>燙的地方描邊，卡片寫出手套正在怎麼震</sub></td>
+<td width="25%" align="center" valign="top"><img src="docs/screenshots/alerts.webp" width="100%" alt="警報頁：刀刃、很燙、偏熱、很冰，每一則都有時間"><br><b>警報</b><br><sub>每次警示都會記下來，可以照種類找</sub></td>
+<td width="25%" align="center" valign="top"><img src="docs/screenshots/glove.webp" width="100%" alt="手套頁：可以點零件看狀態的 3D 線條圖，下面是各項設定"><br><b>手套</b><br><sub>點零件看狀態，也在這裡改設定</sub></td>
+</tr>
+</table>
+
+App 連著模擬的手套，鏡頭裡的場景是電腦繪製的。
+
+## 怎麼運作
 
 ```mermaid
 flowchart LR
-    CAM["MLX90640 thermal camera<br/>(3.3 V only)"]
-    ESP["<b>ESP32-S3</b><br/><br/>3V3 · GND<br/>GPIO 8 · SDA<br/>GPIO 9 · SCL<br/>GPIO 4 · motor L<br/>GPIO 5 · motor R<br/>GPIO 1 · battery"]
-    DL["Motor driver (left)"]
-    DR["Motor driver (right)"]
-    ML(["Left motor"])
-    MR(["Right motor"])
-    BAT["LiPo + 100k / 100k divider<br/>(not fitted yet)"]
-
-    CAM -- "VIN → 3V3, GND → GND" --- ESP
-    CAM -- "SDA → GPIO 8" --- ESP
-    CAM -- "SCL → GPIO 9" --- ESP
-    ESP -- "GPIO 4 → IN" --> DL --> ML
-    ESP -- "GPIO 5 → IN" --> DR --> MR
-    BAT -. "midpoint → GPIO 1" .-> ESP
+    T["熱像儀<br/>距離感測器"] --> S["感測板<br/>判斷危險、控制震動"]
+    S --> M["六顆震動馬達<br/>小螢幕"]
+    C["相機"] --> V["影像板<br/>Wi-Fi 熱點"]
+    S <--> V
+    V <-->|Wi-Fi| A["手機 App<br/>辨識尖銳物、顯示畫面"]
 ```
 
-Every part also shares **GND** with the ESP32-S3. Never wire a motor straight to a GPIO: always go through a driver (see [Vibration motors](#2-vibration-motors)).
-
-**Seeed XIAO ESP32S3 Sense** (the target board): build for `XIAO_ESP32S3` and the firmware
-picks these pins automatically. The camera, microSD slot (D2, D8–D10) and user LED (GPIO 21)
-are already wired on the board, so keep those free.
-
-| Signal | XIAO pin | GPIO |
-|---|---|---|
-| MLX SDA | D4 | 5 |
-| MLX SCL | D5 | 6 |
-| Motor L (through a driver!) | D0 | 1 |
-| Motor R (through a driver!) | D1 | 2 |
-| Battery (later, 1:2 divider from BAT+) | D3 | 4 |
-
-The XIAO's LED is single color: fast blink = waiting for the phone, slow blink = Bluetooth
-connected but not on the hotspot, solid = both connected.
-
-All pins can be changed in `firmware/TouchSense/config.h`.
-
-### 1. MLX90640 thermal camera (I²C)
-
-| MLX90640 | ESP32-S3 |
+| 前方有什麼 | 手套怎麼震 |
 |---|---|
-| VIN | 3V3 |
-| GND | GND |
-| SDA | GPIO 8 |
-| SCL | GPIO 9 |
+| 50° 以上的東西 | 六顆一起：兩長，停久一點 |
+| 60° 以上的東西 | 六顆一起：兩長，停一下 |
+| 5° 以下的東西 | 六顆一起：一長兩短 |
+| 15 公分以內的刀、剪刀這類尖銳物（由手機辨識） | 六顆一起：三短一長 |
+| 可以拿的東西 | 指尖三顆指出左、中、右，越近越密 |
 
-- Power it from **3V3**, not 5 V.
-- The bus runs at 1 MHz for 16 frames/s. Long or loose wires cause read errors. If you
-  get them, shorten the wires or set `SENSOR_RATE` to `MLX90640_8_HZ`.
-- Mount the camera facing forward. The left half of the image drives the left motor.
-  If the sides come out swapped, flip `MIRROR_VIEW` in `firmware/TouchSense/config.h`.
+溫度警示、輔助抓取、尖銳物警示可以分開開關，溫度和距離可以在 App 裡調整。
 
-### 2. Vibration motors
+## 安裝 App
 
-> ⚠️ **Never connect a bare motor directly to a GPIO pin.** A motor draws 60–100 mA, but a GPIO
-> pin can only supply a few tens of mA. A motor also sends a voltage spike back into the pin
-> when it switches off.
+需要 Android 16 以上的手機、USB 傳輸線，以及新版的 [Android Studio](https://developer.android.com/studio)。
 
-**Option A: vibration motor module (easiest).** The module already has the transistor and diode.
+1. 下載程式碼：
 
+   ```sh
+   git clone https://github.com/HAO-TING0611/TouchSense.git
+   ```
+
+2. 打開手機的 USB 偵錯：在「設定 → 關於手機」連點「版本號碼」七次，再到「開發人員選項」打開「USB 偵錯」。選單名稱會因廠牌不同。
+3. 手機接上電腦，用 Android Studio 開啟 `TouchSense` 資料夾，等它同步完成。
+4. 打開 Android Studio 的 Terminal，執行：
+
+   ```sh
+   .\gradlew.bat :app:installRelease     # Windows
+   ./gradlew :app:installRelease         # macOS、Linux
+   ```
+
+   請裝 `release` 版。直接按 Run 裝的是 `debug` 版，辨識會慢很多。
+
+5. 打開手套，在 App 按「開始連線」，同意加入手套的熱點 `TouchSense-XXXX`。
+
+   改過熱點密碼的話，先點「手機的熱點或同一個 Wi-Fi」，在「手套的熱點」填新密碼，再按「用熱點連線」。
+
+> [!TIP]
+> 出現 `JAVA_HOME is not set` 時，把 `JAVA_HOME` 設成 Android Studio 內附的 JDK（安裝資料夾裡的 `jbr`）。Gradle 需要 JDK 17 以上。
+
+## 燒錄韌體
+
+手套裡有兩塊開發板，要各燒一次。
+
+> [!WARNING]
+> 接 USB 之前先斷開手套自己的電源，避免兩邊同時供電：
+> - 燒**感測板**：把手套的電源開關切到 OFF。
+> - 燒**影像板**：先拔掉 JP2（8 芯線第 2 芯的 3V3），燒完再接回去。
+
+1. 安裝 [Arduino IDE](https://www.arduino.cc/en/software)。在「偏好設定」的「其他開發版管理員網址」（Additional Boards Manager URLs）加入：
+
+   ```text
+   https://espressif.github.io/arduino-esp32/package_esp32_index.json
+   ```
+
+2. 在「開發板管理員」安裝 **esp32**（Espressif Systems，測過 3.3.11），在「程式庫管理員」安裝下表的函式庫。
+3. 打開 `.ino` 檔，照下表選好「工具」選單的選項，按「上傳」。
+
+   | | 感測板 | 影像板 |
+   |---|---|---|
+   | 哪一塊 | ESP32-S3-DevKitC-1（N16R8） | Seeed Studio XIAO ESP32S3 Sense |
+   | 檔案 | [`firmware/sensor/sensor.ino`](firmware/sensor) | [`firmware/vision/vision.ino`](firmware/vision) |
+   | 函式庫 | Adafruit MLX90640<br>SparkFun VL53L5CX Arduino Library<br>U8g2 | WebSockets（Markus Sattler） |
+   | 開發板 | ESP32S3 Dev Module | XIAO_ESP32S3 |
+   | PSRAM | OPI PSRAM | OPI PSRAM |
+   | USB CDC On Boot | Enabled | 不用改 |
+   | Flash Size | 16MB | 不用改 |
+   | Partition Scheme | 16M Flash (3MB APP/9.9MB FATFS) | 不用改 |
+
+   影像板一直傳不上去時，按住板子上的 BOOT 再接 USB，接好後放開，再上傳一次。
+
+4. 改熱點密碼：影像板接著 USB，打開「序列埠監控窗」（115200），輸入 `appw 新密碼`（8 到 63 個字），再重新開機。
+5. 裝回電源線，打開手套。手機或電腦連上 Wi-Fi `TouchSense-XXXX`，用瀏覽器開 `http://192.168.4.1`，就能逐項測試感測器、馬達和相機。
+
+> [!IMPORTANT]
+> 第 4 步不要省略。預設密碼 `touchsense` 寫在這個公開的倉庫裡，知道密碼的人在附近就能看到相機畫面、改手套的設定。
+
+<details>
+<summary>用指令編譯（arduino-cli）</summary>
+
+```sh
+arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli core update-index
+arduino-cli core install esp32:esp32@3.3.11
+arduino-cli lib install "Adafruit MLX90640" "SparkFun VL53L5CX Arduino Library" "U8g2" "WebSockets"
+
+# 感測板
+arduino-cli compile --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB" firmware/sensor
+arduino-cli upload  --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB" -p COM3 firmware/sensor
+
+# 影像板
+arduino-cli compile --fqbn "esp32:esp32:XIAO_ESP32S3:PSRAM=opi" firmware/vision
+arduino-cli upload  --fqbn "esp32:esp32:XIAO_ESP32S3:PSRAM=opi" -p COM4 firmware/vision
 ```
-Module VCC -> 3V3 (or 5V)
-Module GND -> GND
-Module IN  -> GPIO 4 (left)  /  GPIO 5 (right)
+
+`COM3`、`COM4` 換成自己的連接埠，用 `arduino-cli board list` 查。
+
+</details>
+
+序列埠指令、硬體測試和電腦上的測試，寫在[感測板](firmware/sensor/README.md)和[影像板](firmware/vision/README.md)的說明裡。
+
+## 沒有手套也能試
+
+電腦可以假裝成手套，只需要 Python 3，不用另外裝套件：
+
+```sh
+python tools/fake_glove/fake_glove.py
 ```
 
-**Option B: your own transistor switch (one per motor).**
+在 Android 模擬器打開 App，點「手機的熱點或同一個 Wi-Fi」，「手套的位址」填 `10.0.2.2`，按「用位址連線」。
 
-```
- 3V3 (or 5V) ──────┬───────────┐
-                   │           │
-                 Motor     Diode 1N4148 / 1N5819
-                   │      (cathode/stripe to + supply)
-                   ├───────────┘
-                   │
-                 Drain / Collector
- GPIO 4/5 ──[1kΩ]── Gate / Base   (N-MOSFET e.g. AO3400, or NPN e.g. 2N2222 / S8050)
-                 Source / Emitter
-                   │
- GND ──────────────┘
-```
+## 資料夾
 
-- Use a logic-level N-MOSFET (one that switches fully on at 3.3 V), or an NPN transistor with a 1 kΩ base resistor.
-- The flyback diode goes **across the motor**, with the stripe toward the + supply.
-- The ESP32 GND and the motor supply GND must be connected.
-- Mount the motors on the matching sides of the wearer (left motor on the left).
+| 位置 | 內容 |
+|---|---|
+| [`app`](app) | 手機 App（Kotlin、Jetpack Compose）。[怎麼連手套、畫面規則](docs/app-link.md) |
+| [`firmware/sensor`](firmware/sensor)、[`firmware/vision`](firmware/vision) | 感測板和影像板的韌體 |
+| [`protocol`](protocol) | 兩塊板子和手機之間的通訊協定，附測試資料 |
+| [`tools/fake_glove`](tools/fake_glove) | 模擬手套 |
+| [`tools/pc_vision`](tools/pc_vision) | 用電腦代替手機做辨識、錄資料、校正感測器、訓練模型 |
+| [`tools/glove_model`](tools/glove_model) | 把手套的 3D 模型轉成 App 裡的線條圖 |
+| [`firmware/TouchSense`](firmware/TouchSense) | 舊版單板韌體（藍牙）和接線，新 App 不支援 |
 
-### 3. Battery (not fitted yet)
+## 目前狀態
 
-The app shows "No battery" for now. To add one later:
+- 做好的手套有六顆馬達和一個小螢幕。主圖和 App 裡的外型是下一版設計，還沒印出來。
+- 尖銳物辨識用手套實拍的 25 張照片測過：14 張有尖銳物的認出 11 張，11 張沒有的都沒有誤報。還沒用真的刀測過。
+- App 用模擬手套測過，還沒在手機上接真的手套完整跑過。
 
-```
- LiPo + ──[100kΩ]──┬──[100kΩ]── GND
-                   │
-                GPIO 1   (reads half the battery voltage)
-```
+## 授權與來源
 
-Then set `BATTERY_PRESENT 1` in `firmware/TouchSense/config.h`. Power the board itself through a LiPo
-charger/regulator board, never straight from the cell into 3V3.
-
-### 4. Check the wiring
-
-1. Upload `firmware/TouchSense/TouchSense.ino` and open the Serial Monitor at **115200** baud.
-2. At power-up the **left** motor buzzes, then 1 s later the **right** one does
-   (`Motor test: left` / `Motor test: right`). If a motor stays silent, check its driver,
-   the shared GND and the diode direction. If the order is wrong, swap the motor pins.
-3. You should see `MLX90640 ready`. If you see `MLX90640 not found!` instead, check
-   SDA/SCL, 3V3 and the wire length. BLE keeps running anyway, so the app still connects.
-4. Hold something warm (a cup of hot water, aimed at the open surface) in front of one
-   half of the camera. That side's motor should vibrate, and the app should get an alert.
+- 程式碼採用 [MIT 授權](LICENSE)，從 [chen-yikai/TouchSense](https://github.com/chen-yikai/TouchSense) 發展而來。
+- 辨識模型 `app/src/main/assets/sharp.onnx` 不在 MIT 範圍內。它由 [Ultralytics](https://github.com/ultralytics/ultralytics) 的 YOLOv8s-World 微調而來，適用 [AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html)。
+- 字型 Roboto Flex 採用 [SIL Open Font License 1.1](https://openfontlicense.org)。

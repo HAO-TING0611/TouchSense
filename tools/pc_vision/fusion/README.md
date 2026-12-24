@@ -11,7 +11,7 @@ measure_lag.cmd <資料集>                              三路的相對延遲
 test.cmd                                             不需要手套的測試
 ```
 
-`.cmd` 從哪個資料夾執行都可以。不用 `.cmd` 的話，在 `tools\pc_vision` 底下執行 `python -X utf8 -m fusion.<工具名>`。Python 環境借用 `yoyo_sharp_obj\.venv`，要和這個 repo 放在同一層。每個工具加 `--help` 會列出全部參數。
+`.cmd` 從哪個資料夾執行都可以。不用 `.cmd` 的話，在 `tools\pc_vision` 底下執行 `python -X utf8 -m fusion.<工具名>`。Python 環境見[上一層的說明](../README.md)。每個工具加 `--help` 會列出全部參數。
 
 ## 東西放哪裡
 
@@ -21,7 +21,7 @@ test.cmd                                             不需要手套的測試
 | `D:\TouchSense\fusion\calib.json` | 校正檔，所有工具和檢視器共用（欄位見 `calib.py`）。每次改寫前會留一份 `calib.json.bak` |
 | `D:\TouchSense\fusion\thermal_points.csv` | 熱像校正用的對應點，會一直往後加 |
 
-C 槽快滿了，所以都放 D 槽。要換位置就設環境變數 `TOUCHSENSE_FUSION_DATA`。各工具也可以用 `--calib` 指定別的校正檔。
+預設都放 D 槽。要換位置就設環境變數 `TOUCHSENSE_FUSION_DATA`。各工具也可以用 `--calib` 指定別的校正檔。
 
 還沒校正的段落在校正檔裡是 `"nominal": true`，數字來自 CAD 和規格書。
 

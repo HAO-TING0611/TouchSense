@@ -31,6 +31,8 @@ android {
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
             proguardFiles("proguard-rules.pro")
+            // Signed with the debug key of the computer that builds it, so that installRelease works without a key of your own.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {

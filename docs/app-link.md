@@ -1,6 +1,6 @@
 # How the app connects to the glove
 
-The message format is defined in `protocol/PROTOCOL.md` (version 1) of the **ESP_AP_Guider** repo.
+The message format is defined in [`protocol/PROTOCOL.md`](../protocol/PROTOCOL.md) (version 1).
 This page only covers what the app does with it. The code is in `app/src/main/java/edu/saihs/touchsense`, folders `link`, `vision`, `fusion` and `scene`.
 
 ## Two ways to connect

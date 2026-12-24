@@ -702,7 +702,7 @@ TEST(broken_packets_do_nothing) {
 }
 
 int main(int argc, char** argv) {
-  vectorDir = argc > 1 ? argv[1] : "../../../../ESP_AP_Guider/protocol/vectors";
+  vectorDir = argc > 1 ? argv[1] : "../../../protocol/vectors";
   int bad = 0;
   for (auto& t : Reg::all()) {
     int f = failures;

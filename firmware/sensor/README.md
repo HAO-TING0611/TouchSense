@@ -10,7 +10,7 @@
 | `src/core/vocab.cpp` | 震動樣式。目前是暫定值，震動預實驗之後只改這個檔案 |
 | `src/core/bench.*` | 馬達測試與測試指令、結果的佇列 |
 | `src/hal/` | 感測器、馬達、電量、OLED、序列埠指令 |
-| `src/hal/touchsense_logo.h` | OLED 開機畫面的 Logo（128×64 點陣），由專題資料夾的 `Logo\build_logo.py` 產生，不要手改 |
+| `src/hal/touchsense_logo.h` | OLED 開機畫面的 Logo（128×64 點陣），由 Logo 的產生程式輸出（不在這個倉庫），不要手改 |
 | `src/hal/selftest.cpp` | 硬體測試：逐項檢查與線路監看 |
 | `src/config.h` | 腳位與感測器安裝方向 |
 | `build_opt.h` | 編譯選項，也會套用到函式庫：關掉 ToF 用不到的輸出、小數常數用單精度。裡面不能寫註解 |
@@ -24,7 +24,7 @@
 test\run.cmd
 ```
 
-改了 `src/core/` 就要跑一次。其中 `rule1`–`rule5` 對應專題筆記 5.8 的五條安全規則。
+改了 `src/core/` 就要跑一次。其中 `rule1`–`rule5` 是五條安全規則。
 
 ## 編譯與燒錄
 
@@ -50,7 +50,7 @@ test\run.cmd
 原本獨立的 `bb_test` 和 `line_watch` 已經併進來，不用再換韌體。三個地方操作的是同一套測試：
 
 - **手機**：連上手套的 Wi-Fi，用瀏覽器開 `http://192.168.4.1`（XIAO 的 `vision` 韌體提供，要 0.2.0 以上）。
-- **電腦**：`麵包板版\測試韌體\測試面板.html`，用 USB 連 DevKit。
+- **電腦**：用 USB 連 DevKit 的測試面板（網頁，不在這個倉庫），沒有的話用下表的指令。
 - **序列埠**：下表的指令。結果是 `@R 項目 PASS|FAIL|INFO 說明`。
 
 | 指令 | 作用 |

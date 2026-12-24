@@ -10,7 +10,11 @@ run.cmd 192.168.4.1 --view     只看影像，不用模型
 test.cmd                       不需要手套的測試
 ```
 
-Python 環境借用 `yoyo_sharp_obj\.venv`，要和這個 repo 放在同一層。
+Python 環境：這個 repo 旁邊有 `yoyo_sharp_obj` 資料夾就用它的 `.venv`，沒有就用系統的 `python`（測過 3.12），先裝套件：
+
+```
+python -m pip install -r requirements.txt
+```
 
 | 按鍵 | 作用 |
 | --- | --- |

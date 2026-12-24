@@ -16,8 +16,9 @@ import numpy as np
 import detect
 from link import HB_XIAO, MODE_SET, STATUS, VISION_RESULT, Detection, Glove, message, vision_result
 
-REPOS = Path(__file__).resolve().parents[3]
-VECTORS = REPOS / "ESP_AP_Guider" / "protocol" / "vectors"
+REPO = Path(__file__).resolve().parents[2]
+VECTORS = REPO / "protocol" / "vectors"
+TEAM_PROGRAM = REPO.parent / "yoyo_sharp_obj" / "app.py"          # 名稱清單的來源，不在這個 repo 裡
 
 
 def vector(name):
@@ -197,8 +198,9 @@ class Link(unittest.TestCase):
 
 
 class Recognition(unittest.TestCase):
+    @unittest.skipUnless(TEAM_PROGRAM.exists(), "旁邊沒有 yoyo_sharp_obj")
     def test_every_class_of_the_team_program_has_a_hazard(self):
-        tree = ast.parse((REPOS / "yoyo_sharp_obj" / "app.py").read_text(encoding="utf-8"))
+        tree = ast.parse(TEAM_PROGRAM.read_text(encoding="utf-8"))
         lists = {t.id: ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) for t in n.targets
                  if isinstance(t, ast.Name) and t.id.endswith("SHARP_CLASSES") and isinstance(n.value, ast.List)}
         team = {"metal nail" if c == "nail" else c for c in lists["DEFAULT_SHARP_CLASSES"]}
