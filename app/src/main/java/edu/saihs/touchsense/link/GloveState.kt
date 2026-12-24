@@ -1,6 +1,9 @@
 package edu.saihs.touchsense.link
 
 import edu.saihs.touchsense.model.Direction
+import kotlin.math.abs
+import kotlin.math.sqrt
+import kotlin.math.tan
 
 /** The three independent feature switches (bits of STATUS `info_mode`). All are on after the glove starts. */
 object Feature {
@@ -118,35 +121,122 @@ class Heat(val frame: ShortArray, private val usable: BooleanArray? = null) {
     }
 }
 
-/** The distance sensor's 8x8 zones in mm (row-major, 0 = nothing measured) and the nearest object. */
+/**
+ * The distance sensor's 8x8 zones in mm (row-major, 0 = nothing measured), as the glove sent them, and the nearest
+ * object without the table: how far it is, and on which side of the middle of the hand (not of the sensor).
+ */
 class Distance(val zones: IntArray, val nearestMm: Int?, val direction: Direction)
 
-/** Finds the nearest object the way the firmware does (NavFilter in firmware/sensor/src/core/sense.cpp). */
+/**
+ * Finds the nearest object and its side with the rule of the firmware: NavFilter and dropTable in
+ * firmware/sensor/src/core/sense.cpp. The glove does not send its result, so change both together. Otherwise the app
+ * names another side than the one that vibrates.
+ */
 class DistanceFilter {
     private val last = intArrayOf(NONE, NONE, NONE)
     private var at = 0
     private var direction = Direction.AHEAD
+    /** The middle of the object in mm from the middle of the hand, smoothed, negative = left; null without an object. */
+    private var middle: Float? = null
 
     fun next(zones: IntArray): Distance {
-        val nearest = zones.filter { it > 0 }.minOrNull() ?: NONE
+        val mm = withoutTable(zones)
+        val nearest = mm.filter { it > 0 }.minOrNull() ?: NONE
         last[at] = nearest
         at = (at + 1) % last.size
-        if (nearest != NONE) {
-            // The same object: everything up to 4 cm behind the nearest zone.
-            val where = zones.indices.filter { zones[it] in 1..nearest + 40 }.map { it % WIDTH }.average() / (WIDTH - 1)
+        if (nearest == NONE) {
+            middle = null
+        } else {
+            // The same object: everything up to 2 cm behind the nearest zone. Zones on its edge also see what is behind it.
+            val own = mm.indices.filter { mm[it] in 1..nearest + 20 }
+            var sum = 0f
+            for (i in own) sum += TOF_X_MM + mm[i] * ACROSS[i % WIDTH]
+            val now = sum / own.size
+            val x = middle?.let { it + 0.25f * (now - it) } ?: now
+            middle = x
             // A little slack keeps it from jumping back and forth at the borders.
             direction = when {
-                where < (if (direction == Direction.LEFT) 0.40 else 0.34) -> Direction.LEFT
-                where > (if (direction == Direction.RIGHT) 0.60 else 0.66) -> Direction.RIGHT
+                x < (if (direction == Direction.LEFT) SLACK_MM - SIDE_MM else -SIDE_MM) -> Direction.LEFT
+                x > (if (direction == Direction.RIGHT) SIDE_MM - SLACK_MM else SIDE_MM) -> Direction.RIGHT
                 else -> Direction.AHEAD
             }
         }
         return Distance(zones, last.sorted()[1].takeIf { it != NONE }, direction)
     }
 
+    /**
+     * A copy in which the table is 0: when rows 5 and 6 (from 0) form a plane that stretches away from the hand, every
+     * zone on or below that plane. Walls, boxes and a palm stay.
+     */
+    private fun withoutTable(zones: IntArray): IntArray {
+        val mm = zones.copyOf()
+        // The lowest row easily sees the edge of the window: it only counts where the row above sees the same.
+        val alone = (0 until WIDTH).filter { x ->
+            (maxOf(x - 1, 0)..minOf(x + 1, WIDTH - 1)).none { mm[48 + it] != 0 && abs(mm[48 + it] - mm[56 + x]) <= 40 }
+        }
+        for (x in alone) mm[56 + x] = 0
+
+        var use = (40 until 56).filter { mm[it] in 1 until REACH_MM }
+        var plane = FloatArray(3)
+        repeat(3) {
+            if (use.size < 10) return mm
+            plane = fitPlane(mm, use) ?: return mm
+            // Again without the zones that are more than 12 % off the plane.
+            use = (40 until 56).filter {
+                val q = 1f / mm[it]
+                mm[it] in 1 until REACH_MM && abs(plane[0] * SLOPE[it % WIDTH * 2] + plane[1] * SLOPE[it / WIDTH * 2] + plane[2] - q) < 0.12f * q
+            }
+        }
+        if (use.size < 10) return mm
+        val (a, b, c) = plane
+        if (b < 0.75f * sqrt(a * a + b * b + c * c)) return mm
+        for (i in mm.indices) {
+            val q = a * SLOPE[i % WIDTH * 2] + b * SLOPE[i / WIDTH * 2 + 1] + c      // the lower edge of the zone, where the table is nearest
+            if (mm[i] != 0 && q > 0 && 1f / mm[i] <= q * 1.1f) mm[i] = 0
+        }
+        return mm
+    }
+
+    /** 1/distance is linear in the slopes of the rays: a * x + b * y + c. Least squares; null without a solution. */
+    private fun fitPlane(mm: IntArray, use: List<Int>): FloatArray? {
+        val m = Array(3) { FloatArray(4) }
+        for (i in use) {
+            val v = floatArrayOf(SLOPE[i % WIDTH * 2], SLOPE[i / WIDTH * 2], 1f, 1f / mm[i])
+            for (r in 0..2) for (c in 0..3) m[r][c] += v[r] * v[c]
+        }
+        for (k in 0..2) {
+            var best = k
+            for (r in k + 1..2) if (abs(m[r][k]) > abs(m[best][k])) best = r
+            if (abs(m[best][k]) < 1e-6f) return null
+            val swap = m[k]
+            m[k] = m[best]
+            m[best] = swap
+            for (r in 0..2) {
+                if (r == k) continue
+                val f = m[r][k] / m[k][k]
+                for (c in k..3) m[r][c] -= f * m[k][c]
+            }
+        }
+        return FloatArray(3) { m[it][3] / m[it][it] }
+    }
+
     companion object {
         const val WIDTH = 8
         const val ZONES = 64
         private const val NONE = 0xFFFF
+        /** NAV_MAX_MM: the range of grasp assistance. */
+        private const val REACH_MM = 800
+        /** Where the sensor sits, from the middle of the hand (negative = left), and how far it is turned to the left. */
+        private const val TOF_X_MM = -36f
+        private const val TOF_YAW_DEG = -7f
+        /** An object counts as left or right when its middle is farther than this from the middle of the hand. */
+        private const val SIDE_MM = 35f
+        private const val SLACK_MM = 8f
+        /** One zone is 5.625 degrees wide. */
+        private const val ZONE_RAD = 0.0981748f
+        /** The slope of the ray through every half zone, from the middle of zone 0 to the outer edge of zone 7. */
+        private val SLOPE = FloatArray(16) { tan((it * 0.5f - 3.5f) * ZONE_RAD) }
+        /** The slope of the ray through the middle of every column, with the turn of the sensor. */
+        private val ACROSS = FloatArray(WIDTH) { tan((it - 3.5f) * ZONE_RAD + TOF_YAW_DEG * 0.0174533f) }
     }
 }

@@ -4,29 +4,95 @@ import edu.saihs.touchsense.model.Direction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.tan
 
 class GloveStateTest {
     private val filter = DistanceFilter()
 
-    /** A wall at 1.5 m with an object in the given columns; three images fill the filter. */
-    private fun see(mm: Int, columns: IntRange): Distance {
-        val zones = IntArray(DistanceFilter.ZONES) { if (it % 8 in columns && it / 8 in 2..5) mm else 1500 }
-        repeat(2) { filter.next(zones) }
-        return filter.next(zones)
+    /** What the sensor sees of a [wide] mm wide object whose middle is [x] mm right of the middle of the hand, before a wall. */
+    private fun scene(x: Int, mm: Int, wide: Int = 70, wall: Int = 1500, table: Boolean = false) = IntArray(DistanceFilter.ZONES) {
+        // The sensor sits 36 mm left of the middle and is turned 7 degrees to the left; one zone is 5.625 degrees.
+        val at = -36 + mm * tan(Math.toRadians((it % 8 - 3.5) * 5.625 - 7))
+        if (it / 8 in 1..5 && abs(at - x) <= wide / 2) mm else if (table && it / 8 >= 4) TABLE[it / 8 - 4] else wall
+    }
+
+    /** The same image until the smoothing has settled. */
+    private fun see(zones: IntArray, filter: DistanceFilter = DistanceFilter()): Pair<Int?, Direction> {
+        repeat(20) { filter.next(zones) }
+        return filter.next(zones).let { it.nearestMm to it.direction }
     }
 
     @Test
-    fun findsTheNearestObjectAndItsSide() {
-        assertEquals(230 to Direction.LEFT, see(230, 0..1).let { it.nearestMm to it.direction })
-        assertEquals(230 to Direction.AHEAD, see(230, 3..4).let { it.nearestMm to it.direction })
-        assertEquals(410 to Direction.RIGHT, see(410, 6..7).let { it.nearestMm to it.direction })
+    fun theSideIsJudgedFromTheMiddleOfTheHand() {
+        for (mm in listOf(150, 230, 400, 600)) assertEquals("$mm mm", mm to Direction.AHEAD, see(scene(0, mm)))
+        for (mm in listOf(150, 230, 400, 600)) assertEquals("$mm mm", mm to Direction.LEFT, see(scene(-80, mm)))
+        for (mm in listOf(400, 600)) assertEquals("$mm mm", mm to Direction.RIGHT, see(scene(80, mm)))
+    }
+
+    /** The cases of side_is_judged_from_the_middle_of_the_hand in firmware/sensor/test/test_core.cpp. */
+    @Test
+    fun agreesWithTheFirmwareOnSingleColumns() {
+        val expected = listOf(
+            Triple(3, 200, Direction.LEFT), Triple(5, 200, Direction.AHEAD), Triple(7, 200, Direction.AHEAD),
+            Triple(5, 600, Direction.AHEAD), Triple(7, 600, Direction.RIGHT), Triple(0, 600, Direction.LEFT),
+        )
+        for ((column, mm, side) in expected) {
+            assertEquals("column $column at $mm mm", mm to side, see(IntArray(DistanceFilter.ZONES) { if (it / 8 in 1..3 && it % 8 == column) mm else 0 }))
+        }
+    }
+
+    @Test
+    fun aTableIsNotAnObject() {
+        assertEquals(null to Direction.AHEAD, see(IntArray(DistanceFilter.ZONES) { if (it / 8 >= 4) TABLE[it / 8 - 4] else 0 }))
+        // The table is nearer than the wall and, at the bottom of the image, nearer than the object.
+        assertEquals(1500, see(scene(0, 1500, table = true)).first)
+        assertEquals(380 to Direction.AHEAD, see(scene(0, 380, table = true)))
+        assertEquals(380 to Direction.LEFT, see(scene(-80, 380, table = true)))
+        assertEquals(380 to Direction.RIGHT, see(scene(80, 380, table = true)))
+    }
+
+    /** Recorded with the glove, the same image as in firmware/sensor/test/test_core.cpp: a bottle on the left, 23.5 cm away, on a table. */
+    @Test
+    fun findsARealBottleOnATable() {
+        val zones = intArrayOf(
+            440, 387, 237, 254, 428, 441, 443, 447,
+            443, 351, 239, 266, 430, 444, 446, 448,
+            445, 318, 238, 267, 435, 449, 450, 452,
+            449, 322, 234, 271, 436, 451, 454, 457,
+            438, 270, 234, 260, 278, 435, 444, 450,
+            264, 241, 224, 233, 257, 286, 305, 324,
+            190, 182, 183, 188, 188, 189, 199, 209,
+            79, 80, 125, 120, 106, 94, 98, 0,
+        )
+        val (mm, side) = see(zones)
+        assertTrue("$mm", mm in 224..245)
+        assertEquals(Direction.LEFT, side)
+        // The pictures of the distances still need the table.
+        assertSame(zones, DistanceFilter().next(zones).zones)
+    }
+
+    @Test
+    fun theSideDoesNotJumpAtTheBorders() {
+        fun column(column: Int, mm: Int) = IntArray(DistanceFilter.ZONES) { if (it / 8 in 1..3 && it % 8 == column) mm else 0 }
+        val between = column(5, 240)                     // 30 mm left: between the borders for coming (35) and going (27)
+        assertEquals(Direction.AHEAD, see(between).second)
+        see(column(3, 200), filter)
+        assertEquals(Direction.LEFT, see(between, filter).second)
+        assertEquals(Direction.AHEAD, see(column(5, 480), filter).second)      // 24 mm left
+        // One odd image does not move it; after a moment without an object the next one counts at once.
+        see(column(6, 300), filter)
+        assertEquals(Direction.AHEAD, filter.next(column(3, 200)).direction)
+        filter.next(IntArray(DistanceFilter.ZONES))
+        assertEquals(Direction.LEFT, filter.next(column(3, 200)).direction)
     }
 
     @Test
     fun oneOddImageDoesNotCount() {
-        see(400, 3..4)
+        repeat(2) { filter.next(IntArray(DistanceFilter.ZONES) { 400 }) }
         assertEquals(400, filter.next(IntArray(DistanceFilter.ZONES) { if (it == 27) 60 else 400 }).nearestMm)
     }
 
@@ -46,5 +112,10 @@ class GloveStateTest {
         val low = link(stage = 2, late = true)
         assertTrue(low.thermalOff)
         assertFalse(low.thermalBroken)
+    }
+
+    private companion object {
+        /** A table 10 cm under a level hand, as rows 4-7 see it. */
+        val TABLE = intArrayOf(2036, 675, 400, 282)
     }
 }

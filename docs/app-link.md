@@ -30,7 +30,7 @@ part, settings). The content follows what the glove can really do; how it looks 
 | The glove's picture on Now and in large | The camera's picture with what the three functions found marked on it (below) |
 | "Paused" on the Sharp objects switch | The app's own recognition (below), and `ERR_VISION_STALE` in STATUS when results reach the glove too late. It shows once the recognition has been out of order for 3 seconds more than it worked, so a weak link does not make it flicker. "No picture" goes as soon as there is one |
 | Hottest and coldest spot, sensor view | `0x03` thermal image, 4 a second. The single hottest and coldest pixel are skipped, as in the firmware |
-| Nearest object and its side, distance grid | `0x02` distance image, up to 15 a second. The app repeats the firmware's filter (`NavFilter`) because the glove does not send the result. After a second without images it says "Waiting for a reading", never that nothing is near |
+| Nearest object and its side, distance grid | `0x02` distance image, up to 15 a second. The app repeats the firmware's filter (`NavFilter` with `dropTable`: no table, side measured from the middle of the hand) because the glove does not send the result: change both together. After a second without images it says "Waiting for a reading", never that nothing is near |
 | Alert levels | Parameters `TEMP_HOT_WARN`, `TEMP_HOT_STRONG` and `TEMP_COLD`, stored on the glove (defaults 50, 60 and 5 °C) |
 | Critical level | Only in the app (default 90): the glove has two heat levels. It decides the color, the alert history and the notification |
 | Vibration: six motors, strength, buzzer | Parameters `MOTOR_ENABLE_MASK`, `MOTOR_MAX_DUTY`, `BUZZER_ENABLE`. The glove refuses to switch the last motor off |

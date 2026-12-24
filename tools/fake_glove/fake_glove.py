@@ -13,6 +13,7 @@ import base64
 import collections
 import hashlib
 import json
+import math
 import os
 import re
 import socket
@@ -27,7 +28,7 @@ sensor 0      感測端沒有回應                  cam 0       相機故障
 version 2     協定版本                        deaf 3      忽略接下來 3 次功能開關或設定
 hot 72        畫面裡的熱物溫度（°C）             side 1      熱物在左 0、右 1
 cold 2        畫面裡的冷物溫度（在熱物的另一邊）   dist 230    最近物體的距離（mm，0 = 沒有）
-dir 1         最近物體在左 0、前 1、右 2
+dir 1         最近物體在手中心的左 0、前 1、右 2（右邊要 dist 320 以上才看得到，和真手套一樣）
 img C:/a.jpg  相機看到的照片（img 後面空白 = 沒有影像）
 scene D:/x    重播融合資料集的相機、ToF、熱像（scene 後面空白 = 停止重播）
 seen          App 最後回報的辨識結果
@@ -70,8 +71,10 @@ def thermal():
 
 
 def distance():
-    """8 × 8 區，單位 mm：一個 2 區寬的物體，後面是 1.5 m 的牆。"""
-    x0 = (0, 3, 6)[glove["dir"]]
+    """8 × 8 區，單位 mm：一個 2 區寬的物體，在手中心左邊 8 cm、正前方或右邊 8 cm，後面是 1.5 m 的牆。"""
+    # ToF 在手中心左邊 36 mm、朝左歪 7°，一區 5.625°（firmware/sensor/src/core/sense.h）
+    angle = math.degrees(math.atan2((-80, 0, 80)[glove["dir"]] + 36, glove["dist"] or 1)) + 7
+    x0 = min(max(round(3 + angle / 5.625), 0), 7)
     return struct.pack("<64H", *(glove["dist"] if glove["dist"] and x0 <= i % 8 <= x0 + 1 and 2 <= i // 8 <= 5 else 1500 if glove["dist"] else 0 for i in range(64)))
 
 
