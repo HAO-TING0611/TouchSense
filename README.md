@@ -51,14 +51,12 @@ App 連著模擬的手套，鏡頭裡的場景是電腦繪製的。
 
 ## 怎麼運作
 
-```mermaid
-flowchart LR
-    C["相機"] --> V["影像板<br/>Wi-Fi 熱點"]
-    V <-->|Wi-Fi| A["手機 App<br/>辨識尖銳物、顯示畫面"]
-    T["熱像儀<br/>距離感測器"] --> S["感測板<br/>判斷危險、控制震動"]
-    S <--> V
-    S --> M["六顆震動馬達<br/>小螢幕"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/how-dark.svg">
+    <img src="docs/readme/how.svg" width="600" alt="手套裡有兩塊板子。熱像儀和距離感測器接感測板，感測板判斷危險，控制六顆震動馬達和小螢幕。相機接影像板。兩塊板子互相連接，影像板用 Wi-Fi 和手機 App 連線，手機辨識尖銳物、顯示畫面。">
+  </picture>
+</p>
 
 | 前方有什麼 | 手套怎麼震 |
 |---|---|
