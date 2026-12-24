@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +28,9 @@ import numpy as np
 VERSION = 1
 TOF_N = 8                      # ToF 8 × 8
 THERMAL_W, THERMAL_H = 32, 24  # 熱像 32 × 24
+# 熱像的感測元件在手套裡轉了 90°（韌體 config.h 的 THERMAL_TURNED）：32 格、110° 的那一邊是上下，24 格、75° 的那一邊是左右。
+# 放進 32 × 24 的畫面時，上下各裁掉 4 格，左右各有 4 欄沒有資料（NaN）。
+THERMAL_EMPTY = 4
 
 
 def _eye() -> list[list[float]]:
@@ -37,7 +40,7 @@ def _eye() -> list[list[float]]:
 @dataclass
 class Camera:
     size: tuple[int, int] = (640, 480)          # 校正時的影像寬、高
-    fx: float = 554.26                          # 預設值：水平視角 60°（尚未校正）
+    fx: float = 554.26                          # 預設值：水平視角 60°（尚未校正；手套的 OV5640 用棋盤格量到約 65°）
     fy: float = 554.26
     cx: float = 319.5
     cy: float = 239.5
@@ -59,7 +62,7 @@ class Tof:
     fov_deg: tuple[float, float] = (45.0, 45.0)  # 水平、垂直視角（ST 資料手冊）
     radial: bool = False                         # 讀值是不是斜距（用平牆測試確認）
     R: list[list[float]] = field(default_factory=_eye)
-    t_mm: list[float] = field(default_factory=lambda: [-41.42, -0.76, 0.0])   # CAD：在相機左邊 41.42、上方 0.76
+    t_mm: list[float] = field(default_factory=lambda: [-41.42, -0.76, 0.0])   # CAD：在相機左邊 41.42、上方 0.76（見 nominal）
     nominal: bool = True
 
     @property
@@ -82,12 +85,12 @@ class Tof:
 @dataclass
 class Thermal:
     model: str = "equidistant"                   # "equidistant" 或 "pinhole"
-    fx: float = THERMAL_W / math.radians(110.0)  # 預設值：110° 平均分給 32 格（格/弧度）
-    fy: float = THERMAL_H / math.radians(75.0)   # 75° 平均分給 24 格
+    fx: float = 24 / math.radians(75.0)          # 預設值：左右 75° 平均分給 24 格（格/弧度）
+    fy: float = 32 / math.radians(110.0)         # 上下 110° 平均分給 32 格
     cx: float = (THERMAL_W - 1) / 2
     cy: float = (THERMAL_H - 1) / 2
     R: list[list[float]] = field(default_factory=_eye)
-    t_mm: list[float] = field(default_factory=lambda: [-41.42, 14.24, 0.0])   # CAD：在相機左邊 41.42、下方 14.24
+    t_mm: list[float] = field(default_factory=lambda: [-41.42, 14.24, 0.0])   # CAD：在相機左邊 41.42、下方 14.24（見 nominal）
     nominal: bool = True
 
 
@@ -101,21 +104,18 @@ class Calib:
 
     @staticmethod
     def nominal() -> "Calib":
-        """由 CAD（麵包板版 wearable_layout.head_windows）和規格書推出來的預設值。"""
+        """由 CAD（麵包板版 wearable_layout.py）和規格書推出來的預設值。
+
+        t_mm 和現在的 CAD 有兩處不同，還沒有改；要改時 App 的 fusion_calib.json 和測試資料要一起改。
+          左右：相機改成 OV5640 後是 40.76 mm，不是 41.42。在 15 cm 處差不到 0.1 個熱像格。
+          前後：ToF 晶片比鏡頭最前面後退 9.7 mm、熱像儀後退 1.7 mm（z 約 −9.7、−1.7），這裡都當成 0。
+                所以深度多算 9.7 mm，在 15 cm 處熱像偏約 0.8°（0.2–0.3 格）。
+                CAD 裡 ToF 小板的尺寸是估計值，相機光心也比鏡頭最前面再後面一點，要量過實物才知道該填多少。
+        """
         return Calib()
 
     def to_dict(self) -> dict:
-        cam, tof, th = self.camera, self.tof, self.thermal
-        return {
-            "version": VERSION,
-            "camera": {"size": list(cam.size), "fx": cam.fx, "fy": cam.fy, "cx": cam.cx, "cy": cam.cy,
-                       "dist": list(cam.dist), "nominal": cam.nominal},
-            "tof": {"fov_deg": list(tof.fov_deg), "radial": tof.radial, "R": tof.R, "t_mm": list(tof.t_mm),
-                    "nominal": tof.nominal},
-            "thermal": {"model": th.model, "fx": th.fx, "fy": th.fy, "cx": th.cx, "cy": th.cy, "R": th.R,
-                        "t_mm": list(th.t_mm), "nominal": th.nominal},
-            "latency_s": dict(self.latency_s),
-        }
+        return {"version": VERSION, **asdict(self)}
 
     @staticmethod
     def from_dict(d: dict) -> "Calib":

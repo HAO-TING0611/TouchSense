@@ -8,7 +8,7 @@ calib_camera.cmd  <資料集或照片資料夾>                 相機內參（�
 calib_thermal.cmd --from-dataset <資料集>             熱像對相機
 check_tof.cmd wall|probe <資料集>                     ToF 平牆測試、逐區檢查
 measure_lag.cmd <資料集>                              三路的相對延遲
-test.cmd                                             不需要手套的測試
+test.cmd                                             不需要手套的測試（一到兩分鐘）
 ```
 
 `.cmd` 從哪個資料夾執行都可以。不用 `.cmd` 的話，在 `tools\pc_vision` 底下執行 `python -X utf8 -m fusion.<工具名>`。Python 環境見[上一層的說明](../README.md)。每個工具加 `--help` 會列出全部參數。
@@ -35,7 +35,8 @@ test.cmd                                             不需要手套的測試
 | `calib_thermal.py` | 用對應點求熱像儀的角度（`--fit rotation`），或連焦距、主點一起求（`--fit all`） |
 | `check_tof.py` | `wall`：ToF 讀值是垂直距離還是斜距。`probe`：哪幾區變了、三個感測器的變化各在畫面哪一邊 |
 | `measure_lag.py` | 從「反覆蓋住感測頭」的資料集量 ToF、熱像比相機晚（或早）多久收到 |
-| `test_io.py` | 以上全部的測試 |
+| `test_io.py` | 以上全部的測試，加上假手套（`tools\fake_glove`）的規則 |
+| `test_core.py` | 融合算法的測試（見 `ALGORITHM.md`） |
 
 ## 校正步驟（照順序做）
 
@@ -54,7 +55,7 @@ check_tof.cmd probe --live 192.168.4.1
 ```
   ToF 變近 8 區，集中在畫面左（欄 0.5、列 3.5）
   相機的變化集中在畫面左（0.14, 0.52）
-  熱像變熱的地方集中在畫面左（0.12, 0.50）
+  熱像變熱的地方集中在畫面左（0.20, 0.50）
 ```
 
 再從**上面**伸進來試一次。哪一個不對，就去改那個感測器在韌體裡的翻轉設定（距離、熱像在感測端，相機在 XIAO），改到三個一致為止。方向沒確認之前，後面的校正都沒有意義。
@@ -70,13 +71,13 @@ calib_camera.cmd D:\TouchSense\fusion\data\chess --cols 9 --rows 6 --square-mm 2
 
 錄的時候讓棋盤出現在畫面各處（四個角落都要到）、有近有遠、有傾斜；每個位置停一下，移動中的畫面會糊。也可以給一個放照片的資料夾。
 
-看印出來的結果：可用畫面要 10 張以上，RMS 重投影誤差要在 1 px 以內。水平視角原本假設是 60°，校正後就知道實際值。只想看結果不想寫檔，加 `--dry-run`。
+看印出來的結果：可用畫面要 10 張以上，RMS 重投影誤差要在 1 px 以內。水平視角原本假設是 60°，校正後就知道實際值（手套的 OV5640 量到約 65°）。只想看結果不想寫檔，加 `--dry-run`。
 
 ### 3. 熱像：先遠點，再近點
 
 手套固定在桌上不要動，移動一杯熱水。相機畫面裡不要有其他熱的東西（手、人、螢幕）。
 
-遠點（1.5 m 以外，視差不到半格，用來求角度）：
+遠點（1.5 m 以外，視差只有約半格，用來求角度）：
 
 ```
 record.cmd 192.168.4.1 --seconds 60 --name cup_far
@@ -135,7 +136,7 @@ measure_lag.cmd D:\TouchSense\fusion\data\cover --write
 
 ## 看結果
 
-檢視器是另一份程式（`view.py`），在 `tools\pc_vision` 底下執行：
+檢視器是 `view.py`，在 `tools\pc_vision` 底下執行：
 
 ```
 python -X utf8 -m fusion.view D:\TouchSense\fusion\data\cup_near --calib D:\TouchSense\fusion\calib.json
@@ -151,7 +152,7 @@ python -X utf8 -m fusion.view --synth <情境>
 - **只用假手套測過。** `live.py`、`record.py`、`check_tof.py --live` 是對 `tools\fake_glove` 測的（相機 10 幀/秒、距離和熱像各 5 幀/秒、畫面固定不變）。實機的幀率、Wi-Fi 的延遲抖動、斷線後的行為都還沒驗證。
 - **校正工具只用合成資料測過。** 棋盤格是程式畫的、熱點是程式算的高斯、平牆和遮擋也是模擬的。實拍的棋盤偵測率、熱水杯的熱點找不找得準、蓋住時 ToF 回報的是近距離還是無效（兩種都處理了）、相機自動曝光對遮擋測試的影響，都要等實機。
 - `calib_thermal.py --from-dataset` 的點選視窗沒有實際開過（測試裡用程式代替滑鼠）。
-- MLX90640 一幀由兩個子頁組成，前後差 125 ms。延遲測試量到的是兩個子頁的中間值。
+- MLX90640 一幀由兩個子頁組成，前後差約 63 ms（子頁 16 Hz）。延遲測試量到的是兩個子頁的中間值。
 - 時間 `t` 和 `time.monotonic()` 在同一條時間軸上，但用 `perf_counter` 取值。這台電腦的 Python 3.12 上 `monotonic()` 一格是 15.6 ms，量延遲不夠細。
 - `LiveSource` 預設在來不及處理時丟掉舊的相機幀，只留最新的（即時顯示要這樣才不會越來越慢）。錄製用 `keep_all=True`，每一幀都留。
 - 距離和熱像串流是靠 STATUS 的 `stream_flags` 確認的：沒開就每 0.5 秒重送一次 STREAM_CTRL，和 App 的做法一樣。感測端沒有回應（收不到 STATUS）時要不到這兩路，`record` 結束時會提醒。

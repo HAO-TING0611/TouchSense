@@ -12,11 +12,8 @@ import sys
 import time
 from pathlib import Path
 
-from .dataset import DATA_DIR, Writer
-from .live import LiveSource, now
-
-KINDS = ("rgb", "tof", "thermal")
-NAMES = {"rgb": "相機", "tof": "距離", "thermal": "熱像"}
+from .dataset import DATA_DIR, NAMES, Writer
+from .live import STREAMS, LiveSource, now
 
 
 def dropped_frames(frame_ids) -> int:
@@ -33,8 +30,8 @@ def dropped_frames(frame_ids) -> int:
 
 def record(source: LiveSource, path: str | Path, seconds: float | None = None, log=print, notes: str = "") -> dict:
     """把 source 交出來的每一筆寫進 path，回傳統計。source 要用 decode=False、keep_all=True 建立。"""
-    count = {k: 0 for k in KINDS}
-    first, last, recent, ids = {}, {}, {k: 0 for k in KINDS}, []
+    count = {k: 0 for k in NAMES}
+    first, last, recent, ids = {}, {}, {k: 0 for k in NAMES}, []
     start = now()
     report = start + 1.0
     with Writer(path, "glove", notes) as w:
@@ -54,13 +51,13 @@ def record(source: LiveSource, path: str | Path, seconds: float | None = None, l
                     first.setdefault(ev.kind, ev.t)
                     last[ev.kind] = ev.t
                 if now() >= report:
-                    log(f"{report - start:4.0f} s　" + "　".join(f"{NAMES[k]} {recent[k]:2d}" for k in KINDS) + "　幀/秒")
-                    recent = {k: 0 for k in KINDS}
+                    log(f"{report - start:4.0f} s　" + "　".join(f"{name} {recent[k]:2d}" for k, name in NAMES.items()) + "　幀/秒")
+                    recent = {k: 0 for k in NAMES}
                     report += 1.0
         except KeyboardInterrupt:
             log("停止")
         took = now() - start
-        rate = {k: (count[k] - 1) / (last[k] - first[k]) if count[k] > 1 and last[k] > first[k] else 0.0 for k in KINDS}
+        rate = {k: (count[k] - 1) / (last[k] - first[k]) if count[k] > 1 and last[k] > first[k] else 0.0 for k in NAMES}
         out = {"path": str(path), "seconds": round(took, 2), "counts": count, "rates": {k: round(v, 2) for k, v in rate.items()},
                "dropped_rgb": dropped_frames(ids), "queue_lost": source.lost}
         w.meta["record"] = {k: out[k] for k in ("seconds", "rates", "dropped_rgb", "queue_lost")}
@@ -69,8 +66,8 @@ def record(source: LiveSource, path: str | Path, seconds: float | None = None, l
 
 def summary(out: dict) -> str:
     lines = [f"資料集：{out['path']}（{out['seconds']:.1f} 秒）"]
-    for k in KINDS:
-        lines.append(f"  {NAMES[k]}　{out['counts'][k]:5d} 筆　平均 {out['rates'][k]:5.2f} 幀/秒")
+    for k, name in NAMES.items():
+        lines.append(f"  {name}　{out['counts'][k]:5d} 筆　平均 {out['rates'][k]:5.2f} 幀/秒")
     lines.append(f"  相機掉幀（frame_id 跳號）：{out['dropped_rgb']}")
     if out["queue_lost"]:
         lines.append(f"  電腦來不及寫而丟掉：{out['queue_lost']} 筆")
@@ -91,7 +88,7 @@ def why_missing(count: dict, status: bytes | None) -> str:
                 out.append("手套回報測距感測器異常（ERR_TOF）")
             if not count["thermal"] and errors & 2:
                 out.append("手套回報熱像感測器異常（ERR_THERMAL）")
-            if status[11] & 3 != 3:
+            if status[11] & STREAMS != STREAMS:
                 out.append(f"手套沒有打開串流（stream_flags = 0x{status[11]:02X}）")
     return "；".join(out)
 
@@ -113,7 +110,7 @@ def main(argv=None) -> int:
         out = record(src, path, a.seconds, notes=a.notes or f"host {a.host}")
         status = src.status
     print(summary(out))
-    missing = [NAMES[k] for k in KINDS if not out["counts"][k]]
+    missing = [name for k, name in NAMES.items() if not out["counts"][k]]
     if missing:
         print(f"沒有收到：{'、'.join(missing)}。{why_missing(out['counts'], status)}")
         return 1

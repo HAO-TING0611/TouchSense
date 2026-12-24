@@ -5,9 +5,9 @@ import cv2
 import numpy as np
 
 from .calib import THERMAL_H, THERMAL_W, Thermal
-from .geometry import thermal_project
+from .geometry import from_camera, thermal_project
 
-# 和 App 的 HeatVision.kt（ironLut）相同的色盤節點，RGB
+# 和 App 的 fusion/Palettes.kt 相同的色盤節點，RGB
 IRON_STOPS = [(0, 0, 0), (32, 0, 96), (128, 0, 128), (220, 40, 40), (255, 150, 0), (255, 230, 60), (255, 255, 255)]
 
 
@@ -40,7 +40,7 @@ def register(th: Thermal, frame: np.ndarray, inv_z: np.ndarray, xn: np.ndarray, 
     p = np.stack([xn * z, yn * z, z], axis=-1)
     if motion is not None:
         p = p @ motion.T
-    p_m = (p - np.asarray(th.t_mm, dtype=np.float64)) @ np.asarray(th.R, dtype=np.float64)
+    p_m = from_camera(th, p)
     u, v = thermal_project(th, p_m)
     with np.errstate(invalid="ignore"):
         inside = (u >= -0.5) & (u <= THERMAL_W - 0.5) & (v >= -0.5) & (v <= THERMAL_H - 0.5)

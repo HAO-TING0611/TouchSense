@@ -26,7 +26,7 @@ class GeometryTest(unittest.TestCase):
     def test_thermal_round_trip(self):
         u, v = geo.thermal_grid()
         for model in ("equidistant", "pinhole"):
-            th = Thermal(model=model) if model == "equidistant" else Thermal(model=model, fx=11.2, fy=15.6)
+            th = Thermal(model=model) if model == "equidistant" else Thermal(model=model, fx=15.6, fy=11.2)
             rays = geo.thermal_rays(th, u, v)
             for z in (100.0, 3000.0):
                 u2, v2 = geo.thermal_project(th, rays * z)
@@ -34,10 +34,12 @@ class GeometryTest(unittest.TestCase):
                 self.assertLess(np.abs(v2 - v).max(), 1e-6, model)
 
     def test_thermal_field_of_view(self):
-        """預設值：畫面左右邊緣（−0.5 和 31.5）離光軸各 55°。"""
+        """預設值：有資料的 24 欄（3.5 到 27.5）左右各 37.5°；32 列裡留下的 24 列（−0.5 到 23.5）上下各 41.25°。"""
         th = Thermal()
-        ray = geo.thermal_rays(th, np.array([-0.5, 31.5]), np.array([th.cy, th.cy]))
-        self.assertTrue(np.allclose(np.degrees(np.arctan(ray[:, 0])), [-55.0, 55.0], atol=1e-6))
+        ray = geo.thermal_rays(th, np.array([3.5, 27.5]), np.array([th.cy, th.cy]))
+        self.assertTrue(np.allclose(np.degrees(np.arctan(ray[:, 0])), [-37.5, 37.5], atol=1e-6))
+        ray = geo.thermal_rays(th, np.array([th.cx, th.cx]), np.array([-0.5, 23.5]))
+        self.assertTrue(np.allclose(np.degrees(np.arctan(ray[:, 1])), [-41.25, 41.25], atol=1e-6))
 
     def test_tof_rays(self):
         tof = Tof()
@@ -50,8 +52,7 @@ class GeometryTest(unittest.TestCase):
 
     def test_tof_to_camera_and_back(self):
         tof = Tof(R=geo.rotation(3.0, -2.0, 1.0).tolist())
-        z = np.full((8, 8), 400.0)
-        p_c = geo.tof_points_camera(tof, z)
+        p_c = geo.to_camera(tof, geo.tof_rays(tof) * 400.0)
         p_t = geo.from_camera(tof, p_c)
         self.assertTrue(np.allclose(p_t, geo.tof_rays(tof) * 400.0, atol=1e-9))
         self.assertTrue(np.allclose(geo.to_camera(tof, np.zeros(3)), tof.t_mm))   # 感測器原點 = t_mm
@@ -72,8 +73,8 @@ class GeometryTest(unittest.TestCase):
         self.assertTrue(all(b > a for a, b in zip(us, us[1:])), us)
         self.assertTrue(all(b < a for a, b in zip(vs, vs[1:])), vs)
         self.assertAlmostEqual(us[0], th.cx, places=4)
-        self.assertAlmostEqual(us[2] - us[0], 2.3, delta=0.05)                # 規劃書：30 cm 偏 2.3 格
-        self.assertAlmostEqual(us[3] - us[0], 6.5, delta=0.1)                 # 10 cm 偏 6.5 格
+        self.assertAlmostEqual(us[2] - us[0], 2.5, delta=0.05)                # 30 cm 偏 2.5 格（左右一格 3.1°）
+        self.assertAlmostEqual(us[3] - us[0], 7.2, delta=0.1)                 # 10 cm 偏 7.2 格
 
     def test_low_resolution_rays_match(self):
         cam = Calib.nominal().camera
@@ -138,7 +139,6 @@ class FilterTest(unittest.TestCase):
         out = f.update(second)
         self.assertAlmostEqual(float(out[0, 0]), 25.5)                        # 小變化：新舊各半
         self.assertAlmostEqual(float(out[10, 10]), 60.0)                      # 大變化：直接採用新值
-        self.assertAlmostEqual(float(f.raw[0, 0]), 26.0)                      # 沒平滑的那一張
 
     def test_upsampling_follows_guide_edge(self):
         """低解析度深度的邊界在 x = 320，相機看到的邊緣在 x = 326：放大後邊界要跟著相機走。"""
@@ -382,6 +382,13 @@ class PipelineTest(unittest.TestCase):
         f2.push(Event("thermal", 1.3, np.full((24, 32), 30.0, np.float32)))
         self.assertAlmostEqual(f2.render(img, 1.6).age_s["thermal"], 0.3, places=6)
 
+    def test_picture_kept_for_motion_is_not_windowed(self):
+        """留給下一幀比對的那一張要是原本的亮度；被乘過 window 的話，下一次會再乘一遍。"""
+        f = Fusion(Calib.nominal())
+        for t in (0.0, 0.1, 0.2):
+            f.render(np.full((480, 640, 3), 90, np.uint8), t)
+        self.assertTrue((f._prev_small == 90).all())
+
     def test_stale_thermal_fades_out(self):
         rgb = [e for e in self.scn.events if e.kind == "rgb"][-1]
         fresh = self.fusion.render(rgb.data, rgb.t).image
@@ -527,13 +534,15 @@ class SynthTest(unittest.TestCase):
         self.assertTrue(250 < tof.min() < 350 and 1400 < tof.max() < 1600)
         thermal = [e for e in scn.events if e.kind == "thermal"][0].data
         self.assertEqual((thermal.shape, thermal.dtype), ((24, 32), np.float32))
-        self.assertAlmostEqual(float(np.median(thermal)), 25.0, delta=0.3)
-        self.assertGreater(float(thermal.max()), 55.0)
+        self.assertTrue(np.isnan(thermal[:, :4]).all() and np.isnan(thermal[:, 28:]).all())          # 和手套一樣沒有資料
+        self.assertTrue(np.isfinite(thermal[:, 4:28]).all())
+        self.assertAlmostEqual(float(np.nanmedian(thermal)), 25.0, delta=0.3)
+        self.assertGreater(float(np.nanmax(thermal)), 55.0)
         # 熱像裡最熱的那一格，位置要和相機裡杯子的位置差一個視差（杯子在熱像上偏右）
         ys, xs = np.nonzero(scn.truth_obj[0] == scn.hot)
         cam_angle = math.degrees(math.atan((xs.mean() - 319.5) / 554.26))
         hot_u = np.nonzero(thermal > 45)[1].mean()
-        th_angle = (hot_u - 15.5) / (32 / 110.0)
+        th_angle = (hot_u - 15.5) * 75.0 / 24
         self.assertAlmostEqual(th_angle - cam_angle, math.degrees(math.atan(41.42 / 340.0)), delta=1.5)
         times = [e.t for e in scn.events]
         self.assertEqual(times, sorted(times))

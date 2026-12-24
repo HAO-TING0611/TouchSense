@@ -12,7 +12,6 @@ import random
 import shutil
 import sys
 from multiprocessing import Pool
-from pathlib import Path
 
 import make_dataset as md
 

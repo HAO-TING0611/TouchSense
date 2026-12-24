@@ -10,7 +10,7 @@ import numpy as np
 
 from .calib import THERMAL_H, THERMAL_W, TOF_N, Thermal, Tof
 
-CELL_DEG = 110.0 / THERMAL_W          # 熱像一格的角度（評估時用的單位）
+CELL_DEG = 110.0 / 32                 # 熱像上下一格的角度（評估時用的單位）；左右一格是 75° ÷ 24 = 3.1°
 
 
 # ---------------------------------------------------------------- 旋轉
@@ -70,12 +70,6 @@ def tof_z(tof: Tof, dist_mm: np.ndarray) -> np.ndarray:
     return (d / np.linalg.norm(rays, axis=-1)).astype(np.float32)
 
 
-def tof_points_camera(tof: Tof, z_mm: np.ndarray) -> np.ndarray:
-    """64 個格中心乘上 Z，轉到相機座標。形狀 (8, 8, 3)；Z 是 NaN 的格結果也是 NaN。"""
-    p_t = tof_rays(tof) * np.asarray(z_mm, dtype=np.float64)[..., None]
-    return to_camera(tof, p_t)
-
-
 # ---------------------------------------------------------------- 熱像（equidistant 或 pinhole）
 def thermal_project(th: Thermal, p_m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """熱像座標裡的點 → 熱像畫面座標 (u, v)。在感測器後方的點回傳 NaN。"""
@@ -112,5 +106,5 @@ def thermal_grid(sub: int = 1) -> tuple[np.ndarray, np.ndarray]:
 
 # ---------------------------------------------------------------- 單位換算
 def pixels_to_cells(err_px: float, fx_cam: float) -> float:
-    """相機畫面中央的像素誤差換成熱像格（1 格 = 110° ÷ 32）。"""
+    """相機畫面中央的像素誤差換成熱像格（1 格 = CELL_DEG）。"""
     return math.degrees(math.atan(err_px / fx_cam)) / CELL_DEG

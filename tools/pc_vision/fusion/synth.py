@@ -16,6 +16,7 @@
           所以近的物體只要佔一格的一小部分，那一格就讀到近的距離：物體在 ToF 眼中會比實際大一圈。
           再加 1.5% 的雜訊。4 m 內沒有東西就是無效（0）。
   熱像    每格切成 4 × 4 條視線取平均，再做 σ = 0.5 格的模糊（鏡頭和像元的串擾），加 σ = 0.3 ℃ 的雜訊。
+          左右各 4 欄沒有資料（NaN），和手套一樣（見 calib.THERMAL_EMPTY）。
           移動的情境裡，一張熱像是曝光時間內 3 個時間點的平均。
 
 時間：每一路有自己的取樣時間；Event.t = 取樣時間 + calib.latency_s[種類]（收到的時間）。
@@ -31,7 +32,7 @@ import cv2
 import numpy as np
 
 from . import geometry as geo
-from .calib import TOF_N, Calib, Camera
+from .calib import THERMAL_EMPTY, TOF_N, Calib, Camera
 from .dataset import DATA_DIR, Event, Writer
 
 SIZE = (640, 480)
@@ -216,7 +217,9 @@ def render_thermal_clean(shapes: list[Shape], calib: Calib, pose: Pose, sub: int
     temps = np.array([s.temp_c for s in shapes] + [AMBIENT_C])
     fine = temps[np.minimum(idx, len(shapes))].reshape(u.shape[0] // sub, sub, u.shape[1] // sub, sub)
     cells = fine.mean(axis=(1, 3)).astype(np.float32)
-    return cv2.GaussianBlur(cells, (0, 0), THERMAL_BLUR_CELLS, borderType=cv2.BORDER_REPLICATE)
+    cells = cv2.GaussianBlur(cells, (0, 0), THERMAL_BLUR_CELLS, borderType=cv2.BORDER_REPLICATE)
+    cells[:, :THERMAL_EMPTY] = cells[:, -THERMAL_EMPTY:] = np.nan
+    return cells
 
 
 # ---------------------------------------------------------------- 情境

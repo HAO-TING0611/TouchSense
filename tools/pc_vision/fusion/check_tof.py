@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 from . import dataset
+from . import geometry as geo
 from .calib import TOF_N, Calib, Tof
 from .calib_camera import CALIB_PATH, load_calib, save_calib
 from .dataset import Event
@@ -31,15 +32,13 @@ FLAT_RMS = 0.02       # 平面擬合的相對殘差超過這個值，就不當�
 
 def zone_rays(tof: Tof) -> tuple[np.ndarray, np.ndarray]:
     """每一區視線的 X/Z、Y/Z，各是 (8, 8)。"""
-    x = (np.arange(TOF_N) - tof.cx) / tof.fx
-    y = (np.arange(TOF_N) - tof.cy) / tof.fy
-    return np.broadcast_to(x[None, :], (TOF_N, TOF_N)), np.broadcast_to(y[:, None], (TOF_N, TOF_N))
+    rays = geo.tof_rays(tof)
+    return rays[..., 0], rays[..., 1]
 
 
 def zone_cos(tof: Tof) -> np.ndarray:
     """每一區視線和光軸夾角的 cos，(8, 8)。斜距 × cos = 垂直距離。"""
-    x, y = zone_rays(tof)
-    return 1.0 / np.sqrt(1.0 + x ** 2 + y ** 2)
+    return 1.0 / np.linalg.norm(geo.tof_rays(tof), axis=-1)
 
 
 def _quiet(f, *args, **kw):
@@ -150,8 +149,8 @@ def zone_to_camera(calib: Calib, col: float, row: float, dist_mm: float) -> tupl
     tof = calib.tof
     ray = np.array([(col - tof.cx) / tof.fx, (row - tof.cy) / tof.fy, 1.0])
     z = dist_mm / np.linalg.norm(ray) if tof.radial else dist_mm
-    p = calib.camera.K() @ (np.asarray(tof.R, float) @ (z * ray) + np.asarray(tof.t_mm, float))
-    return float(p[0] / p[2]), float(p[1] / p[2])
+    u, v = geo.camera_project(calib.camera.K(), geo.to_camera(tof, z * ray))
+    return float(u), float(v)
 
 
 def _small_gray(ev: Event) -> np.ndarray | None:

@@ -25,6 +25,7 @@ import cv2
 import numpy as np
 
 from . import dataset
+from . import geometry as geo
 from .calib import THERMAL_H, THERMAL_W, Calib, Thermal
 from .calib_camera import CALIB_PATH, load_calib, save_calib
 
@@ -38,12 +39,7 @@ def project(th: Thermal, K: np.ndarray, uvz: np.ndarray) -> np.ndarray:
     """相機像素（已去畸變）和深度 (N, 3) → 熱像座標 (N, 2)。"""
     uvz = np.asarray(uvz, float)
     rays = np.linalg.solve(K, np.column_stack([uvz[:, 0], uvz[:, 1], np.ones(len(uvz))]).T).T
-    p = (uvz[:, 2:3] * rays - np.asarray(th.t_mm, float)) @ np.asarray(th.R, float)   # 列向量寫法的 Rᵀ · (P_C − t)
-    X, Y, Z = p.T
-    if th.model == "pinhole":
-        return np.column_stack([th.fx * X / Z + th.cx, th.fy * Y / Z + th.cy])
-    theta, phi = np.arctan2(np.hypot(X, Y), Z), np.arctan2(Y, X)
-    return np.column_stack([th.cx + th.fx * theta * np.cos(phi), th.cy + th.fy * theta * np.sin(phi)])
+    return np.column_stack(geo.thermal_project(th, geo.from_camera(th, uvz[:, 2:3] * rays)))
 
 
 def undistort(calib: Calib, uv: np.ndarray) -> np.ndarray:
@@ -170,6 +166,7 @@ def hot_spot(temp: np.ndarray, min_rise: float = 3.0, window: tuple[int, int, in
 
     比中位數高 min_rise 度以上的每一塊各看一次：取最熱那一格周圍、溫度超過「中位數和最高溫的中間」的相連區域，
     用超出的溫度當權重求重心。這個區域碰到邊緣的不要（有一部分在外面，重心會偏；伸進畫面的手指、旁邊的人多半是這種）。
+    邊緣是「有資料的範圍」的邊緣：手套的熱像左右各有 4 欄沒有資料。
     剩下的取最熱的一塊。
     window = (x0, y0, x1, y1)：只在這個範圍（含邊界）裡找，用來排除相機看不到的熱源。
     """
@@ -177,7 +174,8 @@ def hot_spot(temp: np.ndarray, min_rise: float = 3.0, window: tuple[int, int, in
         x0, y0, x1, y1 = window
         s = hot_spot(temp[y0:y1 + 1, x0:x1 + 1], min_rise)
         return None if s is None else (s[0] + x0, s[1] + y0, s[2])
-    if not np.isfinite(temp).any():
+    ys, xs = np.nonzero(np.isfinite(temp))
+    if not len(ys):
         return None
     t = np.nan_to_num(temp, nan=-1e9)
     med = float(np.nanmedian(temp))
@@ -189,7 +187,7 @@ def hot_spot(temp: np.ndarray, min_rise: float = 3.0, window: tuple[int, int, in
         half = med + 0.5 * (t[r, c] - med)
         cores = cv2.connectedComponents((inside > half).astype(np.uint8), connectivity=8)[1]
         rows, cols = np.nonzero(cores == cores[r, c])
-        if rows.min() == 0 or cols.min() == 0 or rows.max() == t.shape[0] - 1 or cols.max() == t.shape[1] - 1:
+        if rows.min() == ys.min() or cols.min() == xs.min() or rows.max() == ys.max() or cols.max() == xs.max():
             continue
         if best is None or t[r, c] > best[2] + med:
             w = t[rows, cols] - half
@@ -199,10 +197,7 @@ def hot_spot(temp: np.ndarray, min_rise: float = 3.0, window: tuple[int, int, in
 
 def tof_depth(grids, calib: Calib) -> float | None:
     """幾幀 ToF 的中央 4×4 區的有效讀值取中位數，當成深度（mm）。讀值是斜距時先換成垂直距離。"""
-    g = np.asarray(grids, float).reshape(-1, 8, 8)[:, 2:6, 2:6]
-    if calib.tof.radial:
-        x, y = (np.arange(2, 6) - calib.tof.cx) / calib.tof.fx, (np.arange(2, 6) - calib.tof.cy) / calib.tof.fy
-        g = g / np.sqrt(1 + x[None, :] ** 2 + y[:, None] ** 2)
+    g = geo.tof_z(calib.tof, np.asarray(grids).reshape(-1, 8, 8))[:, 2:6, 2:6]
     return float(np.median(g[g > 0])) if (g > 0).any() else None
 
 

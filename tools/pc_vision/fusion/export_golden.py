@@ -17,9 +17,9 @@
             lum_low_all（每張相機幀的低解析度亮度）、tof（mm）、thermal_c100（℃ × 100，和手套送的一樣）
             靜止的情境只附最後兩張相機幀的灰階；前面幾張只影響相機位移的累積，有 lum_low_all 就夠了。
   中間結果  f<k>_ 開頭，k 是第幾張相機幀：lum_low、tof_z、tof_ok、thermal、inv_low、conf_low、extrap_low、inv_pick、
-            code_low、reg_temp、reg_visible、reg_inside、reg_mixed、tc_low（溫度 × 權重）、c_low、occ_low、temp_pick
+            code_low、tc_low（溫度 × 權重）、c_low、occ_low
   最後結果  f<k>_depth8（深度 mm × 8，u16，0 = 不知道）、f<k>_temp100（℃ × 100，i16，-32768 = 沒有）、f<k>_occluded
-  畫面      rgb、img_overlay、img_thermal、img_depth、img_edges（thermal 模式疊的 Canny 邊緣）、img_extrap、
+  畫面      rgb、img_overlay、img_thermal、img_depth、img_edges（thermal 模式疊的 Canny 邊緣）、
             pal_iron、pal_turbo（兩個色盤）。只有 IMAGES 裡的情境才有；顏色都是 RGB 順序
   標準答案  truth_obj（每張要評估的相機幀）、truth_z（mm，u16，0 = 沒打到）；溫度由 meta 的 temps 查物體編號
   meta      校正、選項、要評估的幀、電腦版在同一份輸入上量到的指標（定義見 evaluate.py）、相位相關的結果
@@ -43,13 +43,11 @@ from . import evaluate, pipeline, synth
 from .calib import Calib
 from .dataset import Event, thermal_from_c100, thermal_to_c100
 from .pipeline import Fusion
-from .thermal import depth_code
 
 OUT_DIR = Path(__file__).resolve().parents[3] / "app" / "src" / "test" / "resources" / "fusion"
 SCENARIOS = ("cup_150", "cup_300", "cup_600", "cup_1200", "clutter", "pan8", "lens")
 LENS_DIST = [-0.25, 0.08, 0.001, -0.001, 0.0]   # "lens" 情境：cup_300 加上鏡頭畸變（k1、k2、p1、p2、k3）
 IMAGES = ("cup_300", "clutter")            # 這幾個情境另外附相機畫面和三種模式的輸出
-MAX_FULL_FRAMES = 3                         # 移動的情境最多幾張相機幀附全解析度的結果
 _TYPES = {np.dtype(np.uint8): 0, np.dtype(np.int16): 1, np.dtype(np.uint16): 2, np.dtype(np.int32): 3,
           np.dtype(np.float32): 4, np.dtype(np.float64): 5}
 
@@ -78,11 +76,10 @@ def c100_events(scn: synth.Scenario) -> list[Event]:
     return [Event("thermal", e.t, thermal_from_c100(thermal_to_c100(e.data))) if e.kind == "thermal" else e for e in scn.events]
 
 
-def run_tapped(events: list[Event], calib, size, **options):
-    """和 evaluate.run 一樣把事件餵給 Fusion，另外記下每張相機幀的中間結果。回傳 (Fusion、[Result]、[中間結果]、[相位相關])。"""
-    fusion = Fusion(calib, size, **options)
+def run_tapped(events: list[Event], calib, size):
+    """和 evaluate.run 一樣把事件餵給 Fusion，另外記下每張相機幀的中間結果。回傳 (Fusion、[Result]、[中間結果])。"""
+    fusion = Fusion(calib, size)
     cur: dict = {}
-    shifts: list = []
     orig_build, orig_register, orig_up, orig_phase = depth_mod.build, pipeline.register, fusion.up.run, cv2.phaseCorrelate
 
     def build(*a, **k):
@@ -90,10 +87,8 @@ def run_tapped(events: list[Event], calib, size, **options):
         return cur["build"]
 
     def register(*a, **k):
-        out = orig_register(*a, **k)
-        cur["register"] = tuple(x.copy() for x in out)
         cur["inv_pick"] = a[2].copy()
-        return out
+        return orig_register(*a, **k)
 
     def up(layers, guides):
         out = orig_up(layers, guides)
@@ -102,7 +97,7 @@ def run_tapped(events: list[Event], calib, size, **options):
 
     def phase(a, b, *rest):
         out = orig_phase(a, b, *rest)
-        shifts.append([float(out[0][0]), float(out[0][1]), float(out[1])])
+        cur["shift"] = [float(out[0][0]), float(out[0][1]), float(out[1])]
         return out
 
     depth_mod.build, pipeline.register, fusion.up.run, cv2.phaseCorrelate = build, register, up, phase
@@ -113,12 +108,10 @@ def run_tapped(events: list[Event], calib, size, **options):
                 fusion.push(ev)
                 continue
             cur.clear()
-            n_shift = len(shifts)
             res = fusion.render(ev.data, ev.t, "overlay")
             t_cam = fusion._sample_time("rgb", ev.t)
             tof, th = fusion._latest(fusion._tof, t_cam), fusion._latest(fusion._thermal, t_cam)
-            tap = {"t_cam": t_cam, "shift": shifts[n_shift] if len(shifts) > n_shift else None,
-                   "track": [float(v) for v in fusion._track[-1]]}
+            tap = {"shift": cur.get("shift")}
             if tof is not None:
                 tap["tof_z"], tap["tof_ok"] = tof[1].astype(np.float32), tof[2]
             if th is not None:
@@ -128,19 +121,17 @@ def run_tapped(events: list[Event], calib, size, **options):
             ups = cur.get("up", [])
             if ups:
                 tap["lum_low"], tap["guide"] = ups[0][1][0], ups[0][2][0]
-            if "register" in cur:
-                tap["reg_temp"], tap["reg_visible"], tap["reg_inside"], tap["reg_mixed"] = cur["register"]
+            if "inv_pick" in cur:
                 tap["inv_pick"] = cur["inv_pick"]
                 layers, low_guides, _ = ups[-1]                      # 最後一次 up.run 是熱像放大
                 tap["tc_low"], tap["c_low"], tap["occ_low"] = layers[0], layers[1], layers[2]
                 if len(low_guides) > 1:
                     tap["code_low"] = low_guides[1]
-                tap["temp_pick"] = res.temp_c[np.ix_(*fusion._pick)]
             results.append(res)
             taps.append(tap)
     finally:
         depth_mod.build, pipeline.register, cv2.phaseCorrelate = orig_build, orig_register, orig_phase
-    return fusion, results, taps, shifts
+    return fusion, results, taps
 
 
 def metrics(scn: synth.Scenario, fusion: Fusion, res, obj: np.ndarray, z_true: np.ndarray) -> dict:
@@ -176,13 +167,13 @@ def distortion_samples(calib: Calib, size) -> list:
 def export(name: str) -> tuple[bytes, dict]:
     scn = make(name)
     size = (scn.truth_z.shape[2], scn.truth_z.shape[1])
-    events = c100_events(scn)
-    fusion, results, taps, shifts = run_tapped(events, scn.calib, size)
+    scn.events = events = c100_events(scn)
+    fusion, results, taps = run_tapped(events, scn.calib, size)
     n_rgb = len(results)
     with_gray = list(range(n_rgb)) if scn.moving else [n_rgb - 2, n_rgb - 1]
 
     usable = evaluate.usable_frames(scn)                              # 要評估的相機幀
-    spread = [usable[i] for i in sorted({0, len(usable) // 2, len(usable) - 1})][:MAX_FULL_FRAMES]
+    spread = [usable[i] for i in {0, len(usable) // 2, len(usable) - 1}]     # 其中最多三張附全解析度的結果
 
     ent: dict[str, np.ndarray] = {}
     kinds = {"rgb": 0, "tof": 1, "thermal": 2}
@@ -198,25 +189,16 @@ def export(name: str) -> tuple[bytes, dict]:
     ent["gray"] = np.stack([cv2.cvtColor(rgb[k].data, cv2.COLOR_BGR2GRAY) for k in with_gray])
     ent["gray_of"] = np.asarray([with_gray.index(k) if k in with_gray else -1 for k in range(n_rgb)], np.int32)
     ent["lum_low_all"] = np.stack([t["lum_low"] for t in taps])
-    # 相位相關的對照：管線裡 cv2.phaseCorrelate 會把輸入原地乘上 window，下一幀拿到的「上一張」已經被乘過一次；
-    # 這裡另外用沒被動過的副本算一次，當成位移估計本身的標準答案
-    hann = cv2.createHanningWindow(fusion.low, cv2.CV_32F)
-    clean = [None]
-    for a, b in zip(ent["lum_low_all"][:-1], ent["lum_low_all"][1:]):
-        (dx, dy), response = cv2.phaseCorrelate(a.astype(np.float32), b.astype(np.float32), hann.copy())
-        clean.append([float(dx), float(dy), float(response)])
     ent["tof"] = np.stack([e.data.reshape(-1) for e in events if e.kind == "tof"]).astype(np.uint16)
     ent["thermal_c100"] = np.asarray([thermal_to_c100(e.data) for e in events if e.kind == "thermal"], np.int16)
 
     frames = []
     truth_obj, truth_z = [], []
     raw = no_motion = None
-    same = synth.Scenario(scn.name, events, scn.calib, scn.calib_true, scn.truth_z, scn.truth_temp, scn.truth_obj,
-                          scn.objects, scn.temps, scn.hot, scn.moving)
     if scn.moving:
-        _, no_motion, _ = evaluate.run(same, motion_comp=False)
+        _, no_motion, _ = evaluate.run(scn, motion_comp=False)
     else:
-        _, raw, _ = evaluate.run(same, **evaluate.RAW)
+        _, raw, _ = evaluate.run(scn, **evaluate.RAW)
     for k_local in usable:
         res, tap = results[k_local], taps[k_local]
         z, _, obj = evaluate.truth(scn, fusion, k_local)             # 有畸變時，標準答案也跟著拉直
@@ -231,8 +213,8 @@ def export(name: str) -> tuple[bytes, dict]:
         if no_motion is not None:
             info["pc_no_motion"] = metrics(scn, fusion, no_motion[k_local], obj, z_true)
         p = f"f{k_local}_"
-        for key in ("lum_low", "tof_z", "tof_ok", "thermal", "inv_low", "conf_low", "extrap_low", "inv_pick", "code_low", "reg_temp",
-                    "reg_visible", "reg_inside", "reg_mixed", "tc_low", "c_low", "occ_low", "temp_pick"):
+        for key in ("lum_low", "tof_z", "tof_ok", "thermal", "inv_low", "conf_low", "extrap_low", "inv_pick", "code_low",
+                    "tc_low", "c_low", "occ_low"):
             if key in tap:
                 ent[p + key] = tap[key]
         if info["full"]:
@@ -256,15 +238,13 @@ def export(name: str) -> tuple[bytes, dict]:
             img = fusion._draw(mode, last.data, gray, res.temp_c, inv, res.extrapolated, res.ambient_c, fade, frame)
             ent[f"img_{mode}"] = np.ascontiguousarray(img[..., ::-1])
         ent["img_edges"] = (cv2.Canny(gray, 40, 120) > 0)             # thermal 模式疊的邊緣（App 的做法不同，比對時要避開）
-        ent["img_extrap"] = res.extrapolated
         ent["pal_iron"] = np.ascontiguousarray(fusion._palette[:, 0, ::-1])                       # 兩個色盤，RGB
         ent["pal_turbo"] = np.ascontiguousarray(cv2.applyColorMap(np.arange(256, dtype=np.uint8).reshape(-1, 1), cv2.COLORMAP_TURBO)[:, 0, ::-1])
 
     meta = {
         "name": name, "notes": scn.notes, "size": list(size), "moving": scn.moving, "calib": scn.calib.to_dict(),
         "hot": scn.hot, "temps": scn.temps, "ambient_true": synth.AMBIENT_C, "frames": frames,
-        "shifts": [t["shift"] for t in taps], "shifts_clean": clean, "tracks": [t["track"] for t in taps],
-        "t_cam": [t["t_cam"] for t in taps],
+        "shifts": [t["shift"] for t in taps],
         "opencv": cv2.__version__, "numpy": np.__version__,
     }
     if name == "lens":

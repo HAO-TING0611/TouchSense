@@ -4,7 +4,7 @@
   python -X utf8 -m fusion.view <資料集資料夾> [--calib calib.json] [--mode overlay|thermal|depth|rgb]
                                 [--out out.mp4] [--png-dir 資料夾] [--no-window]
   python -X utf8 -m fusion.view --synth cup_300        直接播合成情境（名稱見 python -m fusion.synth --list）
-  python -X utf8 -m fusion.view --live 192.168.4.1     連手套（需要 fusion.live）
+  python -X utf8 -m fusion.view --live 192.168.4.1     連手套
 
 校正檔：有給 --calib 就用它；合成資料用資料本身附的；否則用 D:\\TouchSense\\fusion\\calib.json，沒有這個檔就用 CAD 預設值。
 視窗裡的按鍵：m 換模式、s 存一張 PNG、q 離開。
@@ -21,6 +21,7 @@ import numpy as np
 
 from . import dataset
 from .calib import Calib
+from .calib_camera import CALIB_PATH
 from .pipeline import MODES, Fusion, Result
 
 WINDOW = "TouchSense fusion"
@@ -28,13 +29,12 @@ WINDOW = "TouchSense fusion"
 
 def pick_calib(explicit: str | None, attached: dict | None, log=print) -> Calib:
     """決定用哪一份校正。attached：合成資料集自己附的校正。"""
-    default = dataset.DATA_DIR / "calib.json"
     if explicit:
         calib, where = Calib.load(explicit), explicit
     elif attached is not None:
         calib, where = Calib.from_dict(attached), "合成資料附的校正"
-    elif default.exists():
-        calib, where = Calib.load(default), str(default)
+    elif CALIB_PATH.exists():
+        calib, where = Calib.load(CALIB_PATH), str(CALIB_PATH)
     else:
         calib, where = Calib.nominal(), "CAD 預設值"
     parts = [name for name, part in (("相機", calib.camera), ("ToF", calib.tof), ("熱像", calib.thermal)) if part.nominal]
@@ -82,11 +82,7 @@ def main() -> int:
             return 2
         events, attached = iter(scn.events), scn.calib.to_dict()
     elif args.live:
-        try:
-            from .live import LiveSource                     # 另一個工具；沒有它時其餘功能照常
-        except ImportError as e:
-            print(f"沒辦法連線：找不到 fusion.live（{e}）")
-            return 2
+        from .live import LiveSource
         source = LiveSource(args.live)
         events, paced = iter(source), False
     else:

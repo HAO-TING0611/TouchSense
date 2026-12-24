@@ -28,27 +28,30 @@ part, settings). The content follows what the glove can really do; how it looks 
 | Top line of Now and Glove: link, signal, battery | `0x41` HEARTBEAT and STATUS. More under [Signal](#signal) |
 | Now: Temperature, Grasp assist, Sharp objects | `0x23` MODE_SET, three independent switches. Temperature covers hot and cold. After a restart the glove has everything on |
 | The glove's picture on Now and in large | The camera's picture with what the three functions found marked on it (below) |
-| "Paused" on the Sharp objects switch | The app's own recognition (below), and `ERR_VISION_STALE` in STATUS when results reach the glove too late. It shows once the recognition has been out of order for 3 seconds more than it worked, so a weak link does not make it flicker. "No picture" goes as soon as there is one |
-| Hottest and coldest spot, sensor view | `0x03` thermal image, 4 a second. The single hottest and coldest pixel are skipped, as in the firmware |
-| Nearest object and its side, distance grid | `0x02` distance image, up to 15 a second. The app repeats the firmware's filter (`NavFilter` with `dropTable`: no table, side measured from the middle of the hand) because the glove does not send the result: change both together. After a second without images it says "Waiting for a reading", never that nothing is near |
+| "Paused" on the Sharp objects switch | The app's own recognition (below), and `ERR_VISION_STALE` in STATUS when results reach the glove too late. It shows once the recognition has been out of order for 3 seconds more than it worked, so a weak link does not make it flicker. "No picture" goes as soon as there is one. While somebody tests the glove with a computer (`LC_TEST`), all three switches say "Paused" |
+| Hottest and coldest spot, sensor view | `0x03` thermal image, 4 a second. The app repeats the firmware's rule (`readTemp`): the single hottest and coldest pixel are skipped, and so is every pixel without a reading. The side of a spot is measured from the middle of the hand, like that of the nearest object and with its distance; without one, as if it were 30 cm away |
+| Nearest object and its side, distance grid | `0x02` distance image, up to 15 a second, only while a page shows them or something is very hot. The app repeats the firmware's filter (`NavFilter` with `dropTable`: no table, side measured from the middle of the hand) because the glove does not send the result: change both together. After a second without images it says "Waiting for a reading", never that nothing is near |
 | Alert levels | Parameters `TEMP_HOT_WARN`, `TEMP_HOT_STRONG` and `TEMP_COLD`, stored on the glove (defaults 50, 60 and 5 °C) |
 | Critical level | Only in the app (default 90): the glove has two heat levels. It decides the color, the alert history and the notification |
-| Vibration: four or six motors, strength, buzzer | Parameters `MOTOR_ENABLE_MASK`, `MOTOR_MAX_DUTY`, `BUZZER_ENABLE`. The glove refuses to switch the last motor off. More under [Four or six motors](#four-or-six-motors) |
-| Grasp assist: near distance | Parameter `DIST_ALERT`. The pulses are fastest from here on; it is also the distance warning below 10 % battery |
+| Vibration: four motors, strength, buzzer | Parameters `MOTOR_ENABLE_MASK`, `MOTOR_MAX_DUTY`, `BUZZER_ENABLE`. The glove refuses to switch the last motor off. The strength (25-100 %) is a step between the voltage at which every motor surely starts and its rated one, so the weakest can still be felt; the motor tests use the chosen one, on a glove with older firmware always the strongest. More under [The four motors](#the-four-motors) |
+| Grasp assist: near distance | Parameter `DIST_ALERT`. The pulses are fastest from here on |
 | What the motors do now, as a hand with a dot for each motor | `pattern_id` in STATUS. `model/Feel.kt` holds the rhythms of `firmware/sensor/src/core/vocab.cpp`: change both together |
 | Glove: the model with its parts | `0x01` STATUS (thermal camera, distance sensor, fuel gauge, display) and `0x41` HEARTBEAT (camera, pictures a second). More under [The glove as a model](#the-glove-as-a-model) |
 | Test motors one by one, test one motor, hardware check | `0x26` TEST_RUN and `0x08` TEST_RESULT. The glove writes the result texts, in Chinese |
-| Alerts and notifications | `0x05` EVENT. Hot and cold objects are saved with the next thermal image, sharp ones with their kind and distance; the time is the phone's. Sharp objects and warning and critical heat send a notification. The same kind of sharp object counts again after 10 quiet seconds |
+| Alerts and notifications | `0x05` EVENT. Hot and cold objects are saved with the next thermal image and the side of its hottest or coldest spot, sharp ones with their kind and distance; the time is the phone's. Sharp objects and warning and critical heat send a notification; the newest 20 stay. The same kind of sharp object counts again after 10 quiet seconds |
 | Alerts on Now | A pile with one card for each new alert, at most 5; the number beside it is exact. An alert is new until it was in an opened pile or on the Alerts page. A tap opens the pile. From there, and only from there, swiping up opens the Alerts page |
 
-Both images are requested with `0x25` STREAM_CTRL after connecting.
+The images are requested with `0x25` STREAM_CTRL: the thermal ones after connecting, because the alert history needs
+them, too, the distances only while a page shows them, or while the glove warns that something is very hot: the entry
+for the critical level needs its side.
 
 - No data for 2 s closes the connection. The app tries again every second.
 - MODE_SET is sent up to 3 times, a parameter up to 5 times, until the glove confirms it.
 - Another protocol version: the app says so and sends nothing.
 - When the sensor board stops answering, its last values disappear instead of staying on screen.
-
-- Below 10 % battery the glove switches its thermal camera off. The app says so instead of reporting a fault.
+- Two seconds after the battery falls below 20 % the glove switches its camera and its Wi-Fi off. What it does after
+  that the app cannot know.
+- While somebody tests the glove with a computer it does not warn, and the app says so.
 
 ## Signal
 
@@ -63,8 +66,8 @@ smooths it over a few seconds (`link/Signal.kt`).
 | 1, orange | below -75, until it is back at -71 | A notice says that the picture may stall |
 
 -75 comes from this glove: at -78 dBm the picture already stopped for seconds, at -39 dBm never. When the link breaks,
-the app says whether the signal was weak or the battery nearly empty just before. **Glove > Connection** draws the last
-two minutes and counts the breaks of the last ten.
+the app says whether the signal was weak just before, or the battery below 20 %, where the glove switches its Wi-Fi off.
+**Glove > Connection** draws the last two minutes and counts the breaks of the last ten.
 
 ## The glove as a model
 
@@ -72,8 +75,8 @@ A tap on a part, or on its name below, turns the glove, opens it and brings that
 it. A second tap, the cross or the back gesture puts everything together again. A broken part is red in the whole
 glove, too.
 
-- The model is the light version of the glove (`V2_輕量版`). It has four motors and no display; the glove in use now has
-  six motors and a display. The left and right motor of the model stand for both on that side.
+- The model is the light version of the glove (`V2_輕量版`). It has the same four motors as the glove in use now, but no
+  display.
 - `tools/glove_model/build_model.py` turns the CAD assembly into `res/raw/glove.bin` (47,756 triangles, 0.9 MB in the
   APK). Run it again when the case changes; its first lines say how.
 - `ui/glove/GlovePainter.kt` draws it with OpenGL ES 3.0, without a library: faces in the color of the card, edges and
@@ -81,20 +84,16 @@ glove, too.
   nothing. When the graphics chip cannot do it, a flat drawing takes its place.
 - Measured on the emulator only: 60 pictures a second while it moves.
 
-## Four or six motors
+## The four motors
 
-The glove does not say how many motors it has. The app reads it from `MOTOR_ENABLE_MASK`: when the left and right motor
-at the wrist (ERM1 and ERM3) are both off, it draws the four motors of `V2_輕量版`: left ERM4, front ERM5, right ERM6,
-back ERM2. It also shows ERM4 and ERM6 taking over what those two would do. The firmware here does not do that yet: with
-`0x3A`, prompts that use only ERM1 or ERM3 stay silent.
+Left is ERM4, front ERM5, right ERM6, and back, towards the wrist, ERM2; together they are the mask `0x3A`. ERM1 and
+ERM3 do not exist any more. Older firmware may still report them (`0x3F`): the app drops their bits as it reads
+`MOTOR_ENABLE_MASK`, so all it shows and sends is about these four. When ERM2 is switched off, ERM4 and ERM6 play its
+prompts together. The sensor board does the same (`firmware/sensor/src/core/glove.cpp`): change both together.
 
-- **A glove with four motors** still set to six (`0x3F`): switch the left and right one at the wrist off under
-  **Glove > Vibration**. From then on the app shows four.
-- **A glove with six motors** whose wearer switches these two off looks like one with four. **Glove > Vibration** then
-  has a line "Does the glove have six motors?" that switches both on again. While the wearer is still in that sheet, it
-  keeps showing six, so that no switch moves under the finger.
-- The app remembers the last mask, so an old alert shows the right glove without a link, too. It does not know which
-  motors the glove had at the time of the alert.
+Until such a glove is updated, it plays the prompts for left and right on the two missing motors, although the app shows
+all four switched on: low battery and warmth at one side are not felt. Switching any motor off and on again under
+**Glove > Vibration** repairs that, too. Warnings of danger use all motors and are felt either way.
 
 ## Look
 
@@ -133,7 +132,8 @@ While the switch is on, the app opens a second connection (WebSocket 82) for the
    2 of the last 3 results show something sharp and an object is within the near distance.
 
 A picture that is too dark or covered gets no result, so the glove lets the wearer feel that recognition does not work.
-The pictures are not saved and do not leave the phone. Recognition goes on while the phone's screen is off.
+The pictures are not saved and do not leave the phone. Recognition goes on while the phone's screen is off. Ten minutes
+after the link is lost the app lets the phone sleep; from then on it may find the glove again only when the phone wakes up.
 
 The model is the one trained in `tools/pc_vision`. `train/export_app.py` writes the two files in `assets` and checks
 that the exported model gives the same values as the original. On the 25 pictures from the glove's camera it finds the
@@ -165,8 +165,8 @@ one picture only keeps its frame, and a name fades over a few pictures, so nothi
 
 **One model.** Everyday things and sharp objects come from the same run of the same model, so grasp assistance does not
 need a second one. While Sharp objects is on, the model runs for every picture anyway, because the glove needs the
-result. With only Grasp assist on, it runs once a second while Now is on screen, every 0.4 s on the large page, and
-not at all otherwise. Now shows at most two pictures a second.
+result. With only Grasp assist on, it runs once a second while Now is on screen, every 0.4 s in the large page's view
+with marks, and not at all otherwise. Now shows at most two pictures a second.
 
 The names are a hint, not a fact: about one in four is wrong. Names the model never got right in the tests are not shown, and below a confidence of 0.5 the label says "Object".
 How the model was trained and measured is in `tools/pc_vision/README.md`.
@@ -199,7 +199,8 @@ Not tested yet: a real glove with this page, a fully measured calibration, and s
 
 - Unit tests: `./gradlew :app:testDebugUnitTest` (message format, retries, reconnecting, alert history, recognition without the model).
 - Without a glove: `python tools/fake_glove/fake_glove.py`, then enter `10.0.2.2` in the emulator.
-  Type `hot 72`, `cold 2`, `dist 230`, `img C:/photo.jpg`, `stage 2`, `err 0x10`, `rssi -80` or `drop` to change what the glove does.
+  The release build is for phones only (arm64). For the emulator of a PC (x86_64) add an option: `./gradlew :app:installRelease -Pemulator`.
+  Type `hot 72`, `cold 2`, `dist 230`, `img C:/photo.jpg`, `err 0x10`, `rssi -80` or `drop` to change what the glove does.
 - The marks and the fusion: `scene <dataset folder>` replays camera, distance and thermal data that belong together.
   `python -m fusion.synth` in `tools/pc_vision` writes such datasets. The unit tests in `fusion` compare the app with
   the PC version; `python -m fusion.export_golden` writes their data.

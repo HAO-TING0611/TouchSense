@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 
 PROTO_VERSION = 1
-STATUS, EVENT, VISION_RESULT, MODE_SET, HB_XIAO = 0x01, 0x05, 0x20, 0x23, 0x41
+STATUS, VISION_RESULT, MODE_SET, HB_XIAO = 0x01, 0x20, 0x23, 0x41
 MAX_MESSAGE = 1 << 20
 
 

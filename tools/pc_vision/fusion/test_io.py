@@ -1,11 +1,13 @@
 """不需要手套的測試：錄製走假手套（tools/fake_glove，另開行程、用本機的臨時埠），校正工具用合成資料。
 
-從 tools\\pc_vision 執行 fusion\\test.cmd，或 python -X utf8 -m unittest -v fusion.test_io。只寫暫存資料夾，結束時刪掉。
+在 tools\\pc_vision 底下執行 python -X utf8 -m unittest -v fusion.test_io（fusion\\test.cmd 會連 test_core 一起跑）。只寫暫存資料夾，結束時刪掉。
 """
 import contextlib
+import importlib.util
 import io
 import math
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -134,11 +136,12 @@ class Live(Temp):
         self.assertGreater(rgb[-1].meta["capture_ms"], rgb[0].meta["capture_ms"])
         tof = next(e for e in events if e.kind == "tof").data
         self.assertEqual((tof.shape, tof.dtype), ((8, 8), np.uint16))
-        self.assertEqual((tof[3, 3], tof[3, 4], tof[0, 0], tof[3, 5]), (230, 230, 1500, 1500))   # 假手套：中間 2 區寬的物體，後面是牆
+        self.assertEqual((int((tof[3] == 230).sum()), int(tof[0, 0])), (2, 1500))       # 假手套：2 區寬的物體，後面是牆
         heat = next(e for e in events if e.kind == "thermal").data
         self.assertEqual((heat.shape, heat.dtype), ((24, 32), np.float32))
         self.assertAlmostEqual(float(heat[11, 7]), 31.0, places=2)                      # 假手套：熱物在左邊
-        self.assertAlmostEqual(float(heat[0, 31]), 25.0, places=2)
+        self.assertAlmostEqual(float(heat[0, 27]), 25.0, places=2)
+        self.assertTrue(np.isnan(heat[:, :4]).all() and np.isnan(heat[:, 28:]).all())   # 和真手套一樣，左右各 4 欄沒有資料
 
     def test_decoded_events_reconnect_and_close(self):
         src = self.source()
@@ -152,7 +155,7 @@ class Live(Temp):
         self.assertEqual({"frame_id", "capture_ms", "jpeg"}, set(seen["rgb"].meta))
         self.assertEqual((seen["tof"].data.shape, seen["tof"].data.dtype), ((8, 8), np.uint16))
         self.assertEqual((seen["thermal"].data.shape, seen["thermal"].data.dtype), ((24, 32), np.float32))
-        self.assertEqual(int(seen["tof"].data[3, 3]), 230)
+        self.assertEqual(int(seen["tof"].data[3].min()), 230)
         self.assertAlmostEqual(float(seen["thermal"].data[11, 7]), 31.0, places=2)
         raw = np.full(768, 2500, "<i2")
         raw[5] = -32768                                     # 無效的格子要變成 NaN
@@ -221,6 +224,111 @@ class Live(Temp):
         t0 = time.monotonic()
         self.assertIsNone(src.get(0.3))
         self.assertLess(time.monotonic() - t0, 1.0)
+
+
+class FakeRules(unittest.TestCase):
+    """假手套的規則要和韌體一樣，不然在模擬器裡試到的是手套不會做的事。每個測試載入一份新的，不連線。"""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("fake_glove", FAKE)
+        self.fake = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.fake)
+
+    def alerts(self, *lines: str) -> set:
+        """輸入指令之後進行中的警示：1 = 尖銳物，2 = 高溫預警，3 = 高溫強預警，4 = 低溫。"""
+        for line in lines:
+            self.assertEqual(self.fake.command(line), "好", line)
+        self.fake.update_alerts(0)
+        return set(self.fake.alerts)
+
+    def test_values_that_do_not_fit_are_refused(self):
+        for line in ("hot 330", "cold -400", "bat 300", "bat -1", "dist 70000", "dir 3", "rssi -200", "stage 5", "mode 8", "err -1", "hot x"):
+            before = dict(self.fake.glove)
+            self.assertTrue(self.fake.command(line).startswith("數值不對"), line)
+            self.assertEqual(self.fake.glove, before, line)
+        self.assertEqual(self.fake.command("err 0x800"), "好")                # 相機、版本的錯誤旗標在第 8 位元以上
+        for name in ("hot", "cold", "dist", "dir", "side"):                   # 範圍的兩端都要裝得進封包
+            for v in self.fake.LIMITS[name]:
+                self.fake.command(f"{name} {v}")
+                self.assertEqual((len(self.fake.thermal()), len(self.fake.distance())), (1536, 128))
+
+    def test_temperature_alerts_end_at_the_limit_minus_hysteresis(self):
+        self.assertEqual([self.alerts(f"hot {t}") for t in (49, 50, 48, 47, 48)], [set(), {2}, {2}, set(), set()])
+        self.assertEqual([self.alerts(f"hot {t}") for t in (60, 58, 57, 47)], [{3}, {3}, {2}, set()])
+        self.assertEqual([self.alerts(f"cold {t}") for t in (6, 5, 7, 8, 7)], [set(), {4}, {4}, set(), set()])
+        self.assertEqual([self.alerts("hot 70", f"life {n}") for n in (6, 0, 3)], [set(), set(), {3}])
+        self.fake.params[4] = 0                                               # 沒有遲滯時，剛好在門檻上不能一直開關
+        self.assertEqual([self.alerts("hot 50") for _ in range(3)], [{2}] * 3)
+
+    def test_sharp_alert_needs_a_near_thing_and_a_normal_state(self):
+        self.fake.results.update(at=time.monotonic() + 60, votes=[1, 1, 1])   # 這段時間辨識結果都算新的
+        self.assertEqual([self.alerts(f"dist {mm}") for mm in (151, 150, 169, 170, 160, 0)], [set(), {1}, {1}, set(), set(), set()])
+        self.assertEqual(self.alerts("dist 100"), {1})
+        for state, normal in (("life 6", "life 3"), ("life 0", "life 3"), ("stage 1", "stage 0"), ("err 1", "err 0")):
+            self.assertEqual((self.alerts(state), self.alerts(normal)), (set(), {1}), state)
+        self.fake.results["votes"] = [4, 0, 1]                                # 辨識改變主意：說最後看到的那一種，不是編號最大的
+        self.alerts("life 6")
+        self.fake.command("life 3")
+        (event,) = self.fake.update_alerts(0)
+        self.assertEqual(event[4:7], bytes([1, 1, 1]))                        # 警示觸發、尖銳物、刀刃
+
+    def test_typed_pattern_wins_until_it_is_set_to_zero(self):
+        self.alerts()
+        self.assertEqual(self.fake.pattern(), 1)                              # 230 mm 處有東西：距離回饋
+        self.alerts("pattern 0x12")
+        self.assertEqual(self.fake.pattern(), 0x12)
+        self.alerts("pattern 0", "hot 70")
+        self.assertEqual(self.fake.pattern(), 32)
+        self.alerts("hot 25")
+        for state, normal in (("err 1", "err 0"), ("life 6", "life 3"), ("life 0", "life 3")):   # 測距壞了、測試、開機中：不報距離
+            self.alerts(state)
+            self.assertEqual(self.fake.pattern(), 0, state)
+            self.alerts(normal)
+            self.assertEqual(self.fake.pattern(), 1, normal)
+
+    def test_settings_are_clamped_and_refused_like_in_the_firmware(self):
+        for i, v, result, stored in ((5, 200, 0, 200), (5, 5, 1, 50), (9, 0, 1, 64), (8, 0x3F, 1, 0x3A), (8, 0x05, 4, 0x3A), (8, 0x40, 4, 0x3A),
+                                     (1, 6000, 4, 5000), (2, 5000, 4, 6000), (1, 100, 1, 2500), (2, 99999, 1, 15000)):
+            self.assertEqual((self.fake.set_param(i, v), self.fake.params[i]), (result, stored), (i, v))
+        self.assertEqual(self.fake.set_param(99, 1), 2)
+        ask = bytes([0x22, 0, 1, 0, 99])
+        self.assertEqual(self.fake.answer(ask, None), [(6, bytes([99, 2, 0, 0, 0, 0, 0, 0]))])
+
+    def test_test_mode_is_a_setting_that_changes_the_state(self):
+        def replies(kind: int, payload: bytes) -> list[tuple[int, int, int]]:
+            with contextlib.redirect_stdout(io.StringIO()):
+                out = self.fake.answer(struct.pack("<BBH", kind, 0, len(payload)) + payload, None)
+            return [struct.unpack("<BBxxi", p) for _, p in out]                # （編號、結果、值）
+
+        for life, stage, v, result, after in ((3, 0, 1, 0, 6), (6, 0, 1, 0, 6), (6, 0, 0, 0, 3), (4, 0, 0, 0, 4), (2, 0, 5, 1, 6),
+                                              (0, 0, 1, 4, 0), (5, 0, 1, 4, 5), (3, 1, 1, 4, 3)):
+            self.fake.glove.update(life=life, stage=stage)
+            self.assertEqual(replies(0x21, struct.pack("<Bxxxi", 0x40, v)), [(0x40, result, int(after == 6))], (life, stage, v))
+            self.assertEqual(self.fake.glove["life"], after, (life, stage, v))
+            self.assertEqual(replies(0x22, b"\x40"), [(0x40, 0, int(after == 6))])
+        self.assertEqual([i for i, _, _ in replies(0x22, b"\xff")], [*range(1, 11), 0x40])
+
+    def test_power_off_cuts_the_app_at_once(self):
+        self.fake.phone, app = socket.socketpair()
+        self.addCleanup(self.fake.phone.close)
+        self.addCleanup(app.close)
+        app.settimeout(1)
+        self.fake.command("down 1")
+        self.fake.command("down 0")                                           # 沒有等 beat 的下一輪
+        self.assertEqual(app.recv(1), b"")
+
+    def test_wifi_goes_off_on_a_low_battery_and_comes_back(self):
+        seen = []
+        for t, line in ((10, "stage 0"), (11.9, "stage 1"), (12.1, "stage 1"), (13, "stage 1"), (17.9, "stage 0"), (18.1, "stage 0")):
+            self.fake.command(line)
+            self.fake.save_power(t)
+            seen.append(bool(self.fake.off()))
+        self.assertEqual(seen, [False, False, True, True, True, False])
+        self.fake.command("sensor 0")                                         # 感測端沒有回應時不知道電量
+        self.fake.command("stage 2")
+        self.fake.save_power(20)
+        self.fake.save_power(60)
+        self.assertFalse(self.fake.off())
 
 
 class Stub:
@@ -521,7 +629,8 @@ class ThermalCalibration(Temp):
                     w.add_thermal(t, (25 + rng.normal(0, 0.05, (24, 32))).astype(np.float32))
                     t += 0.125
             body = np.full((24, 32), 25.0, np.float32)
-            body[10:14, 0:2] = 36.0                                          # 相機視野外的熱源（旁邊的人）不算
+            body[:, :4] = body[:, 28:] = np.nan                              # 手套的熱像左右各 4 欄沒有資料
+            body[10:14, 26:28] = 36.0                                        # 一部分在熱像儀視野外的熱源（旁邊的人）不算
             for i in range(8):
                 w.add_thermal(t + i * 0.125, body)
 
@@ -556,6 +665,15 @@ class ThermalCalibration(Temp):
         edge[10:12, 20:22] = 33.0                                                                   # 比較涼但完整的那一塊才算
         np.testing.assert_allclose(calib_thermal.hot_spot(edge), (20.5, 10.5, 8.0), atol=1e-4)
         self.assertIsNone(calib_thermal.hot_spot(np.full((24, 32), np.nan, np.float32)))
+        turned = np.full((24, 32), 25.0, np.float32)
+        turned[:, :4] = turned[:, 28:] = np.nan                                                     # 手套的熱像：左右各 4 欄沒有資料
+        turned[10:12, 26:28] = 60.0
+        for window in (None, (4, 1, 31, 21)):
+            self.assertIsNone(calib_thermal.hot_spot(turned, window=window))                        # 熱源碰到有資料的範圍的邊緣
+        turned[10:12, 26:28] = 25.0
+        turned[10:12, 20:22] = 33.0
+        turned[10, 19] = np.nan                                                                     # 旁邊的壞點不算邊緣
+        np.testing.assert_allclose(calib_thermal.hot_spot(turned), (20.5, 10.5, 8.0), atol=1e-4)
 
 
 # ---------------------------------------------------------------- ToF

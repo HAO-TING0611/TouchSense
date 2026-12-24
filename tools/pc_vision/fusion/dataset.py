@@ -31,6 +31,7 @@ import numpy as np
 
 VERSION = 1
 TEMP_INVALID = -32768
+NAMES = {"rgb": "相機", "tof": "距離", "thermal": "熱像"}   # 三路資料印出來的名稱
 # 資料集預設放 D 槽（C 槽空間不足）。可以用環境變數改。
 DATA_DIR = Path(os.environ.get("TOUCHSENSE_FUSION_DATA", r"D:\TouchSense\fusion"))
 
@@ -95,10 +96,6 @@ class Writer:
         if np.asarray(temp_c).size != 768:
             raise ValueError(f"熱像要 768 格，收到 {np.asarray(temp_c).size}")
         self._line({"k": "thermal", "t": round(float(t), 4), "c100": thermal_to_c100(temp_c)})
-
-    def add_thermal_c100(self, t: float, c100) -> None:
-        """c100：768 個 ℃×100 的整數（THERMAL_FRAME 的原始內容）。"""
-        self.add_thermal(t, thermal_from_c100(c100))
 
     def add_truth(self, name: str, array: np.ndarray, note: str = "") -> None:
         """合成資料的標準答案，存成 truth/<name>.npy。"""

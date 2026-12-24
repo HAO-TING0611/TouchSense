@@ -331,7 +331,7 @@ def write(out, parts):
 def main():
     a = argparse.ArgumentParser()
     for n in ("step", "straps", "arm", "out"): a.add_argument("--" + n, required=True)
-    a.add_argument("--work", default="glove_model_work"); a.add_argument("--only", default="")
+    a.add_argument("--work", default="glove_model_work")
     a = a.parse_args()
     os.makedirs(a.work, exist_ok=True)
     if not os.path.exists(os.path.join(a.work, "names.json")): split(a.step, a.work)

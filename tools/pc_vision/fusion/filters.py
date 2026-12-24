@@ -60,6 +60,12 @@ class TofFilter:
 
 
 # ---------------------------------------------------------------- 熱像
+def _sum_3x3(a: np.ndarray) -> np.ndarray:
+    """每格加上八個鄰格（外面當 0）。照列、欄的順序用單精度相加，和 App 的 fillNaN 算出來一模一樣；cv2.blur 會差在最後一位。"""
+    p, (h, w) = np.pad(a, 1), a.shape
+    return sum(p[y:y + h, x:x + w] for y in range(3) for x in range(3))
+
+
 def fill_nan(frame: np.ndarray) -> np.ndarray:
     """壞點（NaN）用 3×3 鄰格的平均補，最多往內補 4 圈；還補不到的用整張的中位數。"""
     out = np.asarray(frame, dtype=np.float32).copy()
@@ -67,9 +73,8 @@ def fill_nan(frame: np.ndarray) -> np.ndarray:
         bad = np.isnan(out)
         if not bad.any():
             return out
-        ok = (~bad).astype(np.float32)
-        total = cv2.blur(np.where(bad, 0, out), (3, 3), borderType=cv2.BORDER_CONSTANT)
-        count = cv2.blur(ok, (3, 3), borderType=cv2.BORDER_CONSTANT)
+        total = _sum_3x3(np.where(bad, np.float32(0), out))
+        count = _sum_3x3((~bad).astype(np.float32))
         fix = bad & (count > 0)
         if not fix.any():
             break
@@ -81,23 +86,19 @@ def fill_nan(frame: np.ndarray) -> np.ndarray:
 
 
 class ThermalFilter:
-    """顯示用的指數平均：新值佔 alpha。單格變化超過 reset_c 就直接採用新值，移動中的熱源不會拖尾。
-
-    raw 是只補過壞點、沒有平滑的最新一張（警示用，不能有延遲）。
-    """
+    """顯示用的指數平均：新值佔 alpha。單格變化超過 reset_c 就直接採用新值，移動中的熱源不會拖尾。"""
 
     def __init__(self, alpha: float = 0.5, reset_c: float = 2.0):
         self.alpha, self.reset_c = alpha, reset_c
-        self.raw: np.ndarray | None = None
         self.smooth: np.ndarray | None = None
 
     def update(self, frame: np.ndarray) -> np.ndarray:
-        self.raw = fill_nan(frame)
+        raw = fill_nan(frame)
         if self.smooth is None or np.isnan(self.smooth).any():
-            self.smooth = self.raw.copy()
+            self.smooth = raw
         else:
-            mixed = self.alpha * self.raw + (1 - self.alpha) * self.smooth
-            self.smooth = np.where(np.abs(self.raw - self.smooth) > self.reset_c, self.raw, mixed).astype(np.float32)
+            mixed = self.alpha * raw + (1 - self.alpha) * self.smooth
+            self.smooth = np.where(np.abs(raw - self.smooth) > self.reset_c, raw, mixed).astype(np.float32)
         return self.smooth
 
 

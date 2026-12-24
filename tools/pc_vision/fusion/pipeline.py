@@ -128,11 +128,6 @@ class Fusion:
         elif ev.kind == "thermal":
             self._thermal.append((self._sample_time("thermal", ev.t), self._thermal_filter.update(ev.data)))
 
-    @property
-    def thermal_raw(self) -> np.ndarray | None:
-        """最新一張沒有平滑過的熱像（只補過壞點）。警示要用這一張，才不會有延遲。"""
-        return self._thermal_filter.raw
-
     @staticmethod
     def _latest(samples: deque, t: float):
         """取樣時間不晚於 t 的最新一筆；都比 t 晚就拿最早的那一筆。"""
@@ -147,7 +142,8 @@ class Fusion:
     def _track_motion(self, small: np.ndarray, t_cam: float) -> None:
         yaw = pitch = 0.0
         if self._track and self._prev_small is not None and t_cam > self._track[-1][0]:
-            (dx, dy), response = cv2.phaseCorrelate(self._prev_small, small, self._hann)
+            # phaseCorrelate 會把 window 直接乘進傳進去的圖：這一張下一幀還要用，所以給副本；上一張用完就丟
+            (dx, dy), response = cv2.phaseCorrelate(self._prev_small, small.copy(), self._hann)
             yaw, pitch = self._track[-1][1], self._track[-1][2]
             if response > 0.05 and math.hypot(dx, dy) > 0.1:      # 靜止時的雜訊（約 0.05 格）不要累積
                 # 畫面內容往右移 = 相機往左轉；yaw、pitch 的正方向見 geometry.rotation

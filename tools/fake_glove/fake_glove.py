@@ -21,12 +21,13 @@ import struct
 import threading
 import time
 
-HELP = """bat 15        電量百分比（255 = 不明）        stage 1     低電量階段 0–4
-charge 1      充電中                          pattern 32  馬達樣式（1 距離、2 溫度、32 危險）
+HELP = """bat 15        電量百分比（255 = 不明）        charge 3    接著 USB（2）＋充電中（1）
+stage 1       低電量階段 0–4（1 以上滿 2 秒就關掉 Wi-Fi，回到 0 滿 5 秒才又連得上；4 又沒接 USB 時不再震動）
+pattern 32    馬達樣式（1 距離、2 溫度、32 危險；0 = 照警示和距離自動決定）
 life 3        狀態（0 啟動、3 運作、6 測試）    err 0x10    錯誤旗標（1 測距、2 熱像、8 電量計、0x10 顯示器）
 sensor 0      感測端沒有回應                  cam 0       相機故障
 version 2     協定版本                        deaf 3      忽略接下來 3 次功能開關或設定
-hot 72        畫面裡的熱物溫度（°C）             side 1      熱物在左 0、右 1
+hot 72        畫面裡的熱物溫度（°C）             side 1      熱物在左 0、右 1（dist 不到 150 時，真手套會把右邊的算成正前方）
 cold 2        畫面裡的冷物溫度（在熱物的另一邊）   dist 230    最近物體的距離（mm，0 = 沒有）
 dir 1         最近物體在手中心的左 0、前 1、右 2（右邊要 dist 210 以上才看得到，和真手套一樣）
 img C:/a.jpg  相機看到的照片（img 後面空白 = 沒有影像）
@@ -37,8 +38,18 @@ drop          中斷連線
 down 1        關機（拒絕連線）                show        列出目前的值"""
 
 glove = dict(bat=87, stage=0, charge=0, pattern=0, life=3, err=0, sensor=1, cam=1, version=1, deaf=0, silent=0, down=0, mode=7, hot=31, side=0, cold=25, dist=230, dir=1, streams=0, rssi=-52)
-params = {1: 5000, 2: 6000, 3: 500, 4: 300, 5: 150, 6: 20, 7: 128, 8: 0x3F, 9: 255, 10: 1}
+# 指令可以設的範圍，超出去封包會裝不下；沒列的是 0–255
+LIMITS = dict(stage=(0, 4), charge=(0, 3), life=(0, 6), err=(0, 0xFFFFFFFF), sensor=(0, 1), cam=(0, 1), silent=(0, 1), down=(0, 1), mode=(0, 7),
+              hot=(-40, 300), cold=(-40, 300), side=(0, 1), dist=(0, 65535), dir=(0, 2), streams=(0, 3), rssi=(-128, 127))
+# 設定的編號 → 最小、最大、預設（和 firmware/sensor/src/core/params.cpp 相同）
+PARAMS = {1: (2500, 15000, 5000), 2: (2500, 15000, 6000), 3: (-2000, 2000, 500), 4: (0, 1000, 300), 5: (50, 1000, 150),
+          6: (0, 200, 20), 7: (0, 255, 128), 8: (0, 0x3A, 0x3A), 9: (64, 255, 255), 10: (0, 1, 1)}
+params = {i: default for i, (_, _, default) in PARAMS.items()}
+TEST_MODE = 0x40                                 # 也用設定的訊息開關，但不是會保存的設定：1 進入測試狀態、0 離開
 alerts = set()                                   # 進行中的警示：1 = 尖銳物，2 = 高溫預警，3 = 高溫強預警，4 = 低溫
+near = False                                     # 物體在警戒距離內（有遲滯）
+saving = False                                   # 低電量，Wi-Fi 關著
+settled = 0.0                                    # saving 和電量階段最後一次相符的時間
 phone = None
 shots = collections.deque(maxlen=60)             # 最近送出的畫面，各是什麼時候
 picture = b""                                    # 相機看到的 JPEG
@@ -59,10 +70,13 @@ def message(kind, seq, payload):
 
 
 def thermal():
-    """25 °C 的背景加一個熱物，單位 °C × 100。"""
+    """25 °C 的背景加一個熱物，單位 °C × 100。和真手套一樣，左右各 4 欄沒有資料（−32768）。"""
     x0, hot, cold = (24 if glove["side"] else 7), glove["hot"], glove["cold"]
     out = []
     for i in range(768):
+        if not 4 <= i % 32 < 28:
+            out.append(-32768)
+            continue
         d = ((i % 32 - x0) ** 2 + (i // 32 - 11) ** 2) ** 0.5
         c = ((i % 32 - (31 - x0)) ** 2 + (i // 32 - 11) ** 2) ** 0.5
         t = hot if d <= 1.5 else cold if c <= 1.5 else 25 + (hot - 25) * max(0.0, 1 - d / 8) ** 2 + (cold - 25) * max(0.0, 1 - c / 8) ** 2
@@ -82,24 +96,67 @@ def stale():
     return time.monotonic() - results["at"] > 0.5
 
 
+def running():
+    """開機中和測試狀態沒有警示、不報距離，也不收功能開關。"""
+    return glove["life"] not in (0, 6)
+
+
+def save_power(now):
+    """和相機板一樣：低電量滿 2 秒就關掉 Wi-Fi，電量恢復正常滿 5 秒才重新開機。感測端沒有回應時不知道電量，維持原樣。"""
+    global saving, settled
+    low = glove["stage"] > 0 if glove["sensor"] else saving
+    if low == saving:
+        settled = now
+    elif now - settled > (2 if low else 5):
+        saving = low
+
+
+def off():
+    """連不上：關機，或低電量關了 Wi-Fi。"""
+    return glove["down"] or saving
+
+
+def over(v, limit, h, was):
+    """到門檻就成立，退到「門檻減遲滯」就不成立。往下比的（低溫、距離）把數值和門檻都加負號。"""
+    return v >= limit or was and v > limit - h
+
+
 def update_alerts(up):
-    """和韌體一樣：達到門檻就警示，降到門檻減遲滯才解除；先開後關。"""
+    """和韌體一樣的警示規則（firmware/sensor/src/core/glove.cpp 的 updateAlerts）；先開後關。"""
+    global near
     t = glove["hot"] * 100
-    on = glove["mode"] & 2 and glove["life"] not in (0, 6) and not glove["err"] & 2 and glove["stage"] < 2
-    strong = on and t >= params[2] - (params[4] if 3 in alerts else 0)
-    warn = on and not strong and t >= params[1] - (params[4] if alerts & {2, 3} else 0)
-    new = {3} if strong else {2} if warn else set()
-    if on and glove["cold"] * 100 <= params[3] + (params[4] if 4 in alerts else 0):
-        new.add(4)
-    if glove["mode"] & 1 and not stale() and not glove["err"] & 1 and 0 < glove["dist"] <= params[5]:
-        seen = [v for v in results["votes"] if v]
+    new = set()
+    if running() and glove["mode"] & 2 and not glove["err"] & 2 and glove["stage"] < 2:
+        if over(t, params[2], params[4], 3 in alerts):
+            new.add(3)
+        elif over(t, params[1], params[4], alerts & {2, 3}):
+            new.add(2)
+        if over(-glove["cold"] * 100, -params[3], params[4], 4 in alerts):
+            new.add(4)
+    near = glove["dist"] > 0 and over(-glove["dist"], -params[5], params[6], near)
+    seen = [v for v in results["votes"] if v]
+    if running() and glove["mode"] & 1 and glove["stage"] == 0 and not stale() and not glove["err"] & 1 and near:
         if len(seen) >= (1 if 1 in alerts else 2):   # 和韌體一樣：最近 3 筆有 2 筆看到才警示，全部沒看到才解除
             new.add(1)
     out = [(1, k) for k in new - alerts] + [(2, k) for k in alerts - new]
     alerts.clear()
     alerts.update(new)
-    glove["pattern"] = 32 if alerts else 1 if glove["mode"] & 4 and 0 < glove["dist"] <= 800 else 0
-    return [struct.pack("<IBBBBhHI", up, e, k, max(results["votes"]) if k == 1 else 0, 32, 0 if k == 1 else glove["cold"] * 100 if k == 4 else t, glove["dist"], 0) for e, k in out]
+    sharp = seen[-1] if seen else 0                  # 最後看到的那一種
+    return [struct.pack("<IBBBBhHI", up, e, k, sharp if k == 1 else 0, 32, 0 if k == 1 else glove["cold"] * 100 if k == 4 else t, glove["dist"], 0) for e, k in out]
+
+
+def pattern():
+    """馬達正在播的樣式：用 pattern 指令指定的優先。"""
+    guiding = running() and glove["mode"] & 4 and not glove["err"] & 1 and 0 < glove["dist"] <= 800
+    empty = glove["stage"] == 4 and not glove["charge"] & 2   # 和韌體的 Glove::muted 一樣：電量用完又沒接 USB，不再有任何震動
+    return glove["pattern"] or (0 if empty else 32 if alerts else 1 if guiding else 0)
+
+
+def streaming(kind):
+    """App 要求了這一路，而且感測器正常。熱像從低電量階段二起不開。"""
+    if kind == "tof":
+        return glove["streams"] & 1 and not glove["err"] & 1
+    return glove["streams"] & 2 and not glove["err"] & 2 and glove["stage"] < 2
 
 
 CHECKS = {2: (1, "熱像、ToF 都有回應"), 3: (1, "線路正常。電量計有回應、OLED 沒回應"), 4: (1, "最低 24.8、平均 25.6、最高 31.0 °C；8 幀/秒，錯誤 0"),
@@ -109,7 +166,7 @@ CHECKS = {2: (1, "熱像、ToF 都有回應"), 3: (1, "線路正常。電量計�
 
 def run_checks(c):
     """全部檢查：和手套一樣一項一項回報，最後回總結。"""
-    for i, (verdict, text) in [*CHECKS.items(), (1, (2, "檢查完成：7 項有回應、1 項異常"))]:
+    for i, (verdict, text) in [*CHECKS.items(), (1, (2, "檢查完成：7 項沒問題、1 項異常"))]:
         time.sleep(0.4)
         try:
             with lock:
@@ -135,19 +192,43 @@ def run_motor(c, motor, ms, mine):
         pass
 
 
+def get_param(i):
+    return int(glove["life"] == 6) if i == TEST_MODE else params.get(i, 0)
+
+
+def set_param(i, v):
+    """和韌體一樣：超出範圍就改成最接近的值。回傳協定的結果代碼：0 成功、1 改成範圍內的值、2 沒有這個設定、4 拒絕。"""
+    if i == TEST_MODE:                           # 韌體在斷線、低電量、感測器異常時會自己離開測試狀態，這裡不會：life 只照指令改
+        if v and (glove["life"] not in (2, 3, 6) or glove["stage"]):
+            return 4
+        if v:
+            glove["life"] = 6
+        elif glove["life"] == 6:
+            glove["life"] = 3
+        return 0 if v in (0, 1) else 1
+    if i not in PARAMS:
+        return 2
+    lo, hi, _ = PARAMS[i]
+    new = v & hi if i == 8 else min(max(v, lo), hi)  # 8 是馬達開關，一個位元一顆：不存在的馬達直接清掉
+    if i == 8 and not new or i == 1 and new >= params[2] or i == 2 and new <= params[1]:
+        return 4
+    params[i] = new
+    return 0 if new == v else 1
+
+
 def answer(m, c):
     """設定與測試的回覆。"""
-    def value(i, result=0):
-        return struct.pack("<BBHi", i, result, 0, params[i])
+    def value(i, result):
+        return 6, struct.pack("<BBHi", i, result, 0, get_param(i))
     if m[0] == 0x22:
-        return [(6, value(i)) for i in params if m[4] in (i, 0xFF)]
+        known = [*params, TEST_MODE]
+        return [value(i, 0 if i in known else 2) for i in (known if m[4] == 0xFF else [m[4]])]
     if m[0] == 0x21:
         i, v = m[4], struct.unpack("<i", m[8:12])[0]
-        bad = i == 1 and v >= params[2] or i == 2 and v <= params[1] or i == 8 and not v & 0x3F
-        if not bad:
-            params[i] = v
-        print(f"收到設定 {i} = {v}{'（拒絕）' if bad else ''}", flush=True)
-        return [(6, value(i, 4 if bad else 0))]
+        result = set_param(i, v)
+        note = {1: f"（改成 {get_param(i)}）", 2: "（沒有這個設定）", 4: "（拒絕）"}.get(result, "")
+        print(f"收到設定 {i} = {v}{note}", flush=True)
+        return [value(i, result)]
     if m[0] == 0x26:
         print(f"收到測試 0x{m[4]:02X}", flush=True)
         if m[4] == 1:
@@ -170,6 +251,9 @@ def beat():
     seq = 0
     while True:
         g, c, up = glove, phone, int((time.monotonic() - start) * 1000)
+        save_power(time.monotonic())
+        if c and off():
+            hang_up(c)
         events = update_alerts(up)
         if c and not g["silent"]:
             fps = sum(time.monotonic() - t < 1 for t in list(shots))
@@ -178,12 +262,12 @@ def beat():
             if g["sensor"]:
                 mv = 0 if g["bat"] == 255 else 3300 + g["bat"] * 9
                 out += message(0x01, seq, struct.pack("<BBBBBBHBBBBIIHHBBBB", g["version"], g["life"], g["mode"], 1, g["stage"], g["bat"],
-                                                      mv, 4 | g["charge"], g["pattern"], 255, g["streams"], g["err"] | (0x80 if stale() else 0), up, 0, 0, 255, 0, 2, 0))
+                                                      mv, 4 | g["charge"], pattern(), 255, g["streams"], g["err"] | (0x80 if stale() else 0), up, 0, 0, 255, 0, 2, 0))
                 for e in events:
                     out += message(0x05, seq, e)
-                if g["streams"] & 2 and not g["err"] & 2 and g["stage"] < 2 and not scene:
+                if streaming("thermal") and not scene:
                     out += message(0x03, seq, thermal())
-                if g["streams"] & 1 and not g["err"] & 1 and not scene:
+                if streaming("tof") and not scene:
                     out += message(0x02, seq, distance())
             try:
                 with lock:
@@ -218,8 +302,8 @@ def film(c):
     n = 0
     viewers.append(c)
     try:
-        while not glove["down"] and c in viewers:
-            if picture and glove["cam"] and glove["stage"] < 1 and not scene:
+        while not off() and c in viewers:
+            if picture and glove["cam"] and not scene:
                 n += 1
                 c.sendall(frame(struct.pack("<HI", n & 0xFFFF, int((time.monotonic() - start) * 1000)) + picture))
                 shots.append(time.monotonic())
@@ -267,11 +351,11 @@ def play():
             if scene is not events:              # 換了資料集或停止重播
                 break
             g, up = glove, int((time.monotonic() - start) * 1000)
-            if g["down"] or g["silent"]:
+            if off() or g["silent"]:
                 continue
             if kind == "rgb":
                 n += 1
-                if g["cam"] and g["stage"] < 1:
+                if g["cam"]:
                     for c in list(viewers):
                         try:
                             c.sendall(frame(struct.pack("<HI", n & 0xFFFF, up) + data))
@@ -281,9 +365,7 @@ def play():
                                 viewers.remove(c)   # film 會把它關掉
                 continue
             c = phone
-            thermal_on = kind == "thermal" and g["streams"] & 2 and not g["err"] & 2 and g["stage"] < 2
-            tof_on = kind == "tof" and g["streams"] & 1 and not g["err"] & 1
-            if c and g["sensor"] and (thermal_on or tof_on):
+            if c and g["sensor"] and streaming(kind):
                 try:
                     with lock:
                         c.sendall(message(0x03 if kind == "thermal" else 0x02, n, data))
@@ -312,7 +394,7 @@ def serve(c):
             if h[0] & 15 == 8:
                 break
             if h[0] & 15 == 2 and len(m) >= 5 and m[0] == 0x23:
-                ignored = glove["deaf"] > 0 or glove["life"] in (0, 6) or not glove["sensor"]
+                ignored = glove["deaf"] > 0 or not running() or not glove["sensor"]
                 glove["deaf"] = max(0, glove["deaf"] - 1)
                 if not ignored:
                     glove["mode"] = m[4] & 7
@@ -325,7 +407,7 @@ def serve(c):
                 results.update(count=results["count"] + 1, at=time.monotonic(), last=p, votes=results["votes"][1:] + [sure[0] if sure else 0])
             elif h[0] & 15 == 2 and len(m) >= 5 and glove["sensor"]:
                 if m[0] == 0x25:
-                    glove["streams"] = m[4]
+                    glove["streams"] = m[4] & 3
                 elif m[0] == 0x21 and glove["deaf"] > 0:
                     glove["deaf"] -= 1
                 else:
@@ -368,23 +450,29 @@ def command(line):
         return f"{results['count']} 筆，{ms} ms，" + "、".join(f"{p[9 + 6 * i]}:{p[10 + 6 * i] / 255:.2f}" for i in range(p[8] if p else 0))
     if name == "show":
         return str(glove)
-    if name == "drop" or (name == "down" and value == "1"):
+    if name == "drop":
         if phone:
             hang_up(phone)
-    if name in glove and value:
-        try:
-            glove[name] = int(value, 0)
-        except ValueError:
-            return "數值不對"
-    elif name != "drop":
+        return "好"
+    if name not in glove or not value:
         return HELP
+    try:
+        v = int(value, 0)
+    except ValueError:
+        return "數值不對"
+    lo, hi = LIMITS.get(name, (0, 255))
+    if not lo <= v <= hi:
+        return f"數值不對，範圍是 {lo} 到 {hi}"
+    glove[name] = v
+    if name == "down" and v and phone:           # 馬上切斷，緊接著 down 0 也算關過機；低電量由 beat 切斷
+        hang_up(phone)
     return "好"
 
 
 def accept(srv, handle):
     while True:
         c, _ = srv.accept()
-        if glove["down"]:
+        if off():
             c.close()
         else:
             threading.Thread(target=handle, args=(c,), daemon=True).start()

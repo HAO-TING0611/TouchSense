@@ -26,9 +26,8 @@ import numpy as np
 
 from . import dataset
 from .calib_camera import CALIB_PATH, load_calib, save_calib
-from .dataset import Event
+from .dataset import NAMES, Event
 
-NAMES = {"rgb": "相機", "tof": "距離", "thermal": "熱像"}
 CONTRAST = {"rgb": 30.0, "tof": 100.0, "thermal": 1.0}      # 蓋住和沒蓋住至少要差這麼多（灰階、mm、℃）才算看得出來
 COVERED_MM = 100.0                                           # 蓋住時 ToF 應該低於這個距離
 
