@@ -1,4 +1,5 @@
 #include "glove.h"
+#include <algorithm>
 
 namespace ts {
 
@@ -45,81 +46,72 @@ void Glove::sendParam(uint8_t id, ParamResult r) {
   sendPacket(T_PARAM_VALUE, p, sizeof(p));
 }
 
-void Glove::log(uint32_t now, uint8_t level, const char* text) {
-  now_ = now;
-  if (!(streams_ & STREAM_LOG)) return;
-  uint8_t p[128];
-  size_t n = strlen(text);
-  if (n > 127) n = 127;
-  p[0] = level;
-  memcpy(p + 1, text, n);
-  sendPacket(T_LOG, p, n + 1);
-}
-
 // ------------------------------------------------------------------ 感測器
 void Glove::sensorsReady(uint32_t now) {
   now_ = now;
+  if (life_ != LC_INIT) return;                // 超過 INIT_MAX_MS 已經先開始了：晚到的通知不能讓已知的異常重新計時
   readyAt_ = now;
-  if (life_ != LC_INIT) return;
   arb_.notify(N_LINK);                         // 開機就是獨立模式：告知視覺辨識目前不可用
   setLife(LC_RUNNING);                         // 沒有手勢可以「開始任務」，所以開機直接運作
 }
 
 void Glove::onTof(uint32_t now, const uint16_t mm[64]) {
   now_ = now;
+  if (now - tofAt_ > TOF_MAX_AGE_MS + FAULT_HOLD_MS) {   // 斷到該告知異常那麼久（掉線、線路監看）：之前的距離不能和新的湊成 3 幀
+    navFilter_ = NavFilter();
+    navFilter_.update(mm);                     // 這一幀算兩次就有中位數：東西還在眼前時，不會先說一聲「解除」
+  }
   tofAt_ = now;
   nav_ = navFilter_.update(mm);
   near_ = below(near_, nav_.mm, params[P_DIST_ALERT], params[P_DIST_HYST]);
-  if (streams_ & STREAM_TOF) {
-    uint8_t p[128];
-    for (int i = 0; i < 64; i++) put16(p + 2 * i, mm[i]);
-    sendPacket(T_TOF_FRAME, p, sizeof(p));
-  }
+  anyNear_ = below(anyNear_, nav_.anyMm, params[P_DIST_ALERT], params[P_DIST_HYST]);
+  if (streams_ & STREAM_TOF) sendPacket(T_TOF_FRAME, (const uint8_t*)mm, 128);   // ESP32 也是小端序，陣列就是協定要的格式
 }
 
 void Glove::onThermal(uint32_t now, const int16_t c100[768]) {
   now_ = now;
-  thermalAt_ = now;
-  temp_ = readTemp(c100);
+  temp_ = readTemp(c100, temp_.hotSide, tofOk() ? nav_.mm : DIST_NONE);
+  if (temp_.hot != TEMP_INVALID) thermalAt_ = now;   // 整張都無效 = 沒有資料
   thermalHalf_ = !thermalHalf_;                // 感測 8 Hz，協定只送 4 Hz
-  if ((streams_ & STREAM_THERMAL) && thermalHalf_) {
-    // 直接組進送出緩衝區，省一份 1.5 KB 的暫存
-    uint8_t* p = tx_ + 6;
-    for (int i = 0; i < 768; i++) put16(p + 2 * i, (uint16_t)c100[i]);
-    uint8_t h[4] = {T_THERMAL_FRAME, seqEnd_++, 0, 0};
-    put16(h + 2, MAX_PAYLOAD);
-    tx_[0] = 0xAA; tx_[1] = 0x55;
-    memcpy(tx_ + 2, h, 4);
-    put16(tx_ + 6 + MAX_PAYLOAD, crc16(tx_ + 2, MAX_PAYLOAD + 4));
-    send_(ctx_, tx_, MAX_PAYLOAD + 8);
-  }
+  if ((streams_ & STREAM_THERMAL) && thermalHalf_) sendPacket(T_THERMAL_FRAME, (const uint8_t*)c100, MAX_PAYLOAD);
 }
 
 // ------------------------------------------------------------------ 電量
-uint8_t Glove::dutyCap() const {
-  // 馬達額定 3.0 V。接著 USB 或不知道電壓時，VSYS 最高可到 4.4 V
-  uint32_t mv = battMv_ && !(power_ & PWR_USB_PRESENT) ? battMv_ : 4400;
-  uint32_t cap = 255u * 3000u / mv;
-  return (uint8_t)(cap > 255 ? 255 : cap);
+uint8_t Glove::dutyFor(uint32_t mv) const {
+  // 接著 USB 或不知道電壓時，VSYS 最高可到 4.4 V
+  const uint32_t supply = battMv_ && !(power_ & PWR_USB_PRESENT) ? battMv_ : 4400;
+  return (uint8_t)std::min(255u * mv / supply, uint32_t{255});
+}
+
+uint8_t Glove::settingDuty() const {
+  // 設定值選的是電壓：最弱也要轉得起來，整段都有作用，而且不會隨著電池變弱
+  const uint32_t step = (uint32_t)(params[P_MOTOR_MAX] - STRENGTH_MIN);
+  return dutyFor(MOTOR_START_MV + (MOTOR_MAX_MV - MOTOR_START_MV) * step / (STRENGTH_MAX - STRENGTH_MIN));
 }
 
 void Glove::onBattery(bool ok, uint16_t mv, uint8_t pct, uint8_t powerFlags) {
   setError(ERR_FUEL_GAUGE, !ok);
-  power_ = (uint8_t)(powerFlags | PWR_XIAO_POWERED);   // 麵包板版的 XIAO 沒有電源開關
+  const bool wasEmpty = empty();
+  power_ = (uint8_t)(powerFlags | PWR_XIAO_POWERED);   // 開機後 XIAO 一直有電，韌體還不會關掉它（第 10.4 節）
   battMv_ = ok ? mv : 0;
   battPct_ = ok ? pct : 255;
-  BattStage s = BATT_NORMAL;
+  BattStage s = ok ? BATT_NORMAL : batt_;      // 讀不到就維持原本的階段
   if (ok) {
     static const uint8_t limit[4] = {20, 10, 5, 3};
     for (int i = 0; i < 4; i++)
       if (pct < limit[i] + (batt_ > i ? 3 : 0)) s = (BattStage)(i + 1);   // 回升 3 % 才離開該階段
   }
-  if (s == batt_) return;
-  bool worse = s > batt_;
-  event(worse ? EVT_DEGRADED : EVT_RECOVERED, DEG_BATTERY, s, batt_, 0, 0, errors_);
+  const bool worse = s > batt_;
+  if (s != batt_) event(worse ? EVT_DEGRADED : EVT_RECOVERED, DEG_BATTERY, s, batt_, 0, 0, errors_);
   batt_ = s;
-  if (s != BATT_SHUTDOWN) down_ = false;
-  if (worse) arb_.notify(s == BATT_SHUTDOWN ? N_SHUTDOWN : N_BATTERY);
+  if (!empty()) {
+    arb_.cancel(N_SHUTDOWN);
+    if (worse) arb_.notify(N_BATTERY);
+  } else if (!wasEmpty) {                      // 剛用完，或階段沒變但拔掉了 USB：每次安靜下來之前都要先說
+    arb_.notify(N_SHUTDOWN);
+    arb_.cancel(N_BATTERY);                    // 「即將關機」已經包含電量不足，充電後才補播就是說第二次
+  }
+  if (s == BATT_NORMAL) arb_.cancel(N_BATTERY);
 }
 
 // ------------------------------------------------------------------ 功能開關
@@ -184,7 +176,7 @@ void Glove::onPacket(const Packet& p) {
       break;
     case T_HAPTIC_TEST: onHapticTest(p); break;
     case T_STREAM_CTRL:
-      if (p.len >= 1) streams_ = p.payload[0] & (STREAM_TOF | STREAM_THERMAL | STREAM_LOG);   // 沒有 IMU
+      if (p.len >= 1) streams_ = p.payload[0] & (STREAM_TOF | STREAM_THERMAL);   // 沒有 IMU，也不送 LOG
       break;
   }
 }
@@ -213,7 +205,8 @@ void Glove::onParamSet(const Packet& p) {
   ParamResult r;
   if (id == P_TEST_MODE) {
     bool on = v != 0;
-    bool allowed = !on || life_ == LC_TEST || (conn_ == CONN_CONNECTED && (life_ == LC_RUNNING || life_ == LC_READY));
+    // 線路監看也顯示成 LC_TEST，但那不是震動預實驗，不能從這裡進出
+    bool allowed = !service_ && (!on || life_ == LC_TEST || (conn_ == CONN_CONNECTED && (life_ == LC_RUNNING || life_ == LC_READY)));
     if (allowed) setTestMode(on);
     r = !allowed ? RES_REJECTED : v == 0 || v == 1 ? RES_OK : RES_CLAMPED;
   } else {
@@ -231,7 +224,7 @@ bool Glove::paramsToSave(uint32_t now) {
 // ------------------------------------------------------------------ 連線
 void Glove::updateLink() {
   bool xiaoAlive = this->xiaoAlive();
-  // 麵包板版的 GPIO 40 沒接，不能重啟 XIAO：只標示連線異常（第 10.2 節 T3 不適用）
+  // 還不會用 GPIO 40 斷電重啟 XIAO（第 10.2 節 T3）：只標示連線異常
   setError(ERR_XIAO_LINK, !xiaoAlive && now_ > XIAO_MAX_AGE_MS);
   setError(ERR_PROTO_MISMATCH, xiaoAlive && xiaoProto_ != PROTO_VERSION);
   setError(ERR_CAMERA, xiaoAlive && !(xiao_.flags & XF_CAM_OK));
@@ -242,7 +235,8 @@ void Glove::updateLink() {
   bool visionWas = visionOk_;
   bool lost = (visionWas || (alerts_ & (1 << ALERT_SHARP))) && (c == CONN_STANDALONE || !fresh);
   if (c == CONN_STANDALONE || !fresh) visionOk_ = false;
-  else if (now_ - visionSince_ >= 1000) visionOk_ = true;   // 連續收到 1 s 才算恢復，避免斷斷續續時一直告知
+  else if (now_ - visionSince_ >= 1000) visionOk_ = true;     // 連續收到 1 s 才算恢復，避免斷斷續續時一直告知
+  if (visionOk_ || (c == CONN_CONNECTED && !(features_ & FEAT_SHARP))) arb_.cancel(N_LINK);   // 已經恢復，不要晚到才說不可用
   if (!fresh) hazard_.clear();
   setError(ERR_VISION_STALE, c == CONN_CONNECTED && !fresh);
 
@@ -256,8 +250,10 @@ void Glove::updateLink() {
     }
   } else if (lost) {
     event(EVT_DEGRADED, DEG_VISION_STALE, 0, 0, 0, 0, errors_);
-    visionLostAt_ = now_;
-    arb_.notify(N_LINK);
+    if (features_ & FEAT_SHARP) {              // 使用者自己關掉尖銳物時，手機本來就不再送結果
+      visionLostAt_ = now_;
+      arb_.notify(N_LINK);
+    }
   } else if (visionOk_ && !visionWas) {
     event(EVT_RECOVERED, DEG_VISION_STALE, 0, 0, 0, 0, errors_);
   }
@@ -276,28 +272,49 @@ void Glove::setTestMode(bool on) {
   setLife(on ? LC_TEST : LC_RUNNING);
 }
 
+// 距離 at 過了多久。超過一小時就停在一小時：毫秒計時約 49.7 天歸零一次，很舊的時間不能又變成「剛剛」
+uint32_t Glove::age(uint32_t& at) const {
+  constexpr uint32_t HOUR = 3600000;
+  if (now_ - at > HOUR) at = now_ - HOUR;
+  return now_ - at;
+}
+
 void Glove::updateLife() {
   if (life_ == LC_INIT) return;
   if (service_) {                              // 線路監看：感測器是刻意停讀的，不算異常也不告知
-    faultShown_ = owed_ = false;
-    faultSince_ = now_;
+    owed_ = false;
+    arb_.cancel(N_CLEARED);                    // 監看之前還沒說完的「解除」，結束後才說就不是真的了
+    faultShown_ = 0;
+    faultSince_[0] = faultSince_[1] = now_;
     setLife(LC_TEST);
     return;
   }
+  if (!thermalWanted()) { temp_ = Temp(); thermalOffAt_ = now_; }   // 舊的溫度不能留著用
   uint32_t was = errors_ & (ERR_TOF | ERR_THERMAL);
   // 開機後給每顆感測器一次完整的時間，再開始檢查資料年齡（就緒之前的資料不算舊）
-  uint32_t ready = now_ - readyAt_, tofAge = tofAt_ ? now_ - tofAt_ : ready, thermalAge = thermalAt_ ? now_ - thermalAt_ : ready;
-  setError(ERR_TOF, (tofAge < ready ? tofAge : ready) > TOF_MAX_AGE_MS);
-  setError(ERR_THERMAL, thermalWanted() && (thermalAge < ready ? thermalAge : ready) > THERMAL_MAX_AGE_MS);
+  uint32_t ready = age(readyAt_);
+  setError(ERR_TOF, std::min(age(tofAt_), ready) > TOF_MAX_AGE_MS);
+  setError(ERR_THERMAL, age(thermalOffAt_) > THERMAL_START_MS && std::min(age(thermalAt_), ready) > THERMAL_MAX_AGE_MS);
   uint32_t is = errors_ & (ERR_TOF | ERR_THERMAL);
-  if (is & ~was) event(EVT_DEGRADED, DEG_SENSOR, 0, 0, 0, 0, errors_);
+  if (is & ~was) {
+    event(EVT_DEGRADED, DEG_SENSOR, 0, 0, 0, 0, errors_);
+    if (arb_.pending(N_CLEARED)) { arb_.cancel(N_CLEARED); owed_ = true; }   // 還沒說完的「解除」已經不是真的，等恢復再說
+  }
   if (was & ~is) event(EVT_RECOVERED, DEG_SENSOR, 0, 0, 0, 0, errors_);
   if (!is) {
-    if (faultShown_ || owed_) arb_.notify(N_CLEARED);   // 異常排除也要主動告知，不能只是安靜下來
-    faultShown_ = owed_ = false;
-    faultSince_ = now_;
-  } else if (now_ - faultSince_ >= 300) {
-    faultShown_ = true;                        // 掉一兩幀不吵人，持續 300 ms 才開始告知
+    // 異常排除也要主動告知，不能只是安靜下來。低電量刻意關掉熱像不等於修好了
+    if (owed_ && (thermalWanted() || !(was & ERR_THERMAL))) arb_.notify(N_CLEARED);
+    owed_ = lost_ = false;
+  }
+  for (int i = 0; i < 2; i++) {                // 掉一兩幀不吵人：每顆各自持續 300 ms 才開始告知
+    const uint8_t bit = i ? ERR_THERMAL : ERR_TOF;
+    if (!(is & bit)) {
+      faultSince_[i] = now_;
+      faultShown_ &= (uint8_t)~bit;
+    } else if (now_ - faultSince_[i] >= FAULT_HOLD_MS) {
+      faultShown_ |= bit;
+      owed_ = true;                            // 說過異常，全部恢復時就要說解除，不管哪一顆先好
+    }
   }
 
   if (life_ == LC_TEST) {                      // 測試狀態沒有任何危險警示，條件一變就自動離開（第 9.4 節）
@@ -313,30 +330,32 @@ void Glove::setAlert(AlertKind k, bool on, bool measured, int16_t temp) {
   uint8_t bit = (uint8_t)(1 << k);
   if (on == !!(alerts_ & bit)) return;
   uint8_t cls = k == ALERT_SHARP ? hazard_.cls : HAZ_NONE;
+  const uint16_t mm = eventMm(k == ALERT_SHARP ? nav_.anyMm : nav_.mm);
   if (on) {
+    if (!alerts_) lost_ = false;               // 新的一波警示
     alerts_ |= bit;
     alertAt_[k] = now_;
     arb_.cancel(N_CLEARED);
-    event(EVT_ALERT_ON, k, cls, PAT_DANGER, temp, navMm(), k == ALERT_SHARP ? frameId_ : 0);
+    event(EVT_ALERT_ON, k, cls, PAT_DANGER, temp, mm, k == ALERT_SHARP ? frameId_ : 0);
   } else {
     alerts_ &= (uint8_t)~bit;
-    bool tell = !alerts_ && measured;          // 全部解除、而且是真的安全，才播「解除」
+    if (!measured && (errors_ & (ERR_TOF | ERR_THERMAL))) owed_ = lost_ = true;
+    bool tell = !alerts_ && measured && !lost_;   // 全部解除、而且是真的安全，才播「解除」
     if (tell) arb_.notify(N_CLEARED);
-    if (!alerts_ && !measured && (errors_ & (ERR_TOF | ERR_THERMAL))) owed_ = true;
-    event(EVT_ALERT_OFF, k, cls, tell ? PAT_ALERT_CLEARED : PAT_NONE, temp, navMm(), now_ - alertAt_[k]);
+    else if (!alerts_) arb_.cancel(N_CLEARED);    // 警示期間排隊的是「感測器恢復了」，現在播會被當成危險解除
+    event(EVT_ALERT_OFF, k, cls, tell ? PAT_ALERT_CLEARED : PAT_NONE, temp, mm, now_ - alertAt_[k]);
   }
 }
 
 void Glove::updateAlerts() {
-  bool tofOk = !(errors_ & ERR_TOF), thermalOk = thermalWanted() && !(errors_ & ERR_THERMAL);
   bool running = life_ != LC_INIT && life_ != LC_TEST;
 
   bool visionFresh = conn_ == CONN_CONNECTED && !(errors_ & ERR_VISION_STALE);
-  bool sharpOn = running && (features_ & FEAT_SHARP) && visionFresh && tofOk;
-  // 相機和 ToF 的方向還沒對齊，先用整個視野的最近距離，寧可多警示
-  setAlert(ALERT_SHARP, sharpOn && hazard_.active && near_, sharpOn, 0);
+  bool sharpOn = running && (features_ & FEAT_SHARP) && visionFresh && tofOk();
+  // 相機和 ToF 的方向還沒對齊，先用整個視野的最近距離，寧可多警示。連桌面也算：平放在桌上的刀會和桌面一起被 dropTable 拿掉
+  setAlert(ALERT_SHARP, sharpOn && hazard_.active && anyNear_, sharpOn, 0);
 
-  bool tempOn = running && (features_ & FEAT_THERMAL) && thermalOk && temp_.hot != TEMP_INVALID;
+  bool tempOn = running && (features_ & FEAT_THERMAL) && thermalOk() && temp_.hot != TEMP_INVALID;
   int32_t h = params[P_TEMP_HYST];
   bool strong = tempOn && above(alerts_ & (1 << ALERT_HOT_STRONG), temp_.hot, params[P_HOT_STRONG], h);
   bool warn = tempOn && !strong && above(alerts_ & (1 << ALERT_HOT_WARN | 1 << ALERT_HOT_STRONG), temp_.hot, params[P_HOT_WARN], h);
@@ -350,7 +369,7 @@ void Glove::updateAlerts() {
   setAlert(ALERT_COLD, cold, tempOn, temp_.cold);
 
   // 電量階段二起沒有熱像與視覺，改用純距離警示頂著
-  bool distOn = running && batt_ >= BATT_STAGE2 && (features_ & (FEAT_SHARP | FEAT_THERMAL)) && tofOk;
+  bool distOn = running && batt_ >= BATT_STAGE2 && (features_ & (FEAT_SHARP | FEAT_THERMAL)) && tofOk();
   setAlert(ALERT_DISTANCE, distOn && near_, distOn, 0);
 }
 
@@ -363,24 +382,25 @@ void Glove::onHapticTest(const Packet& p) {
   if (unit == 0) unit = 15;
   unit = unit < 5 ? 5 : unit > 100 ? 100 : unit;
   for (int i = 0; i < 6; i++) if (p.payload[6 + i]) mask |= (uint8_t)(1 << i);
-  uint8_t r = life_ != LC_TEST ? 1 : pattern < PAT_TEST_CONST || pattern > PAT_TEST_ACCEL ? 2 : 0;
+  uint8_t r = life_ != LC_TEST || service_ ? 1 : pattern < PAT_TEST_CONST || pattern > PAT_TEST_ACCEL ? 2 : 0;
   if (r == 0) {
     test_.pattern = dur && mask ? pattern : (uint8_t)PAT_NONE;
     test_.unit = (uint16_t)(unit * 10);
     test_.dur = pattern == PAT_TEST_DOUBLE ? (uint16_t)(3 * test_.unit) : dur;
     test_.t0 = now_;
+    test_.mask = mask;
     memcpy(test_.duty, p.payload + 6, 6);
   }
   bool started = r == 0 && test_.pattern != PAT_NONE;
   event(EVT_HAPTIC_TEST, r, started ? mask : 0, dutyCap(), 0, started ? test_.dur : 0, get16(p.payload));
 }
 
-uint8_t Glove::testMotors() const {
+uint8_t Glove::testMotors() {
   if (test_.pattern == PAT_NONE) return 0;
   uint32_t t = now_ - test_.t0, u = test_.unit;
-  if (t >= test_.dur) return 0;
+  if (t >= test_.dur) { test_.pattern = PAT_NONE; return 0; }
   switch (test_.pattern) {
-    case PAT_TEST_CONST: return M_ALL;
+    case PAT_TEST_CONST: return test_.mask;
     case PAT_TEST_ACCEL: {                     // 間隔由 4U 線性縮短到 U
       uint32_t at = 0;
       while (at + u <= t) {
@@ -388,9 +408,9 @@ uint8_t Glove::testMotors() const {
         if (t < at + u + gap) return 0;
         at += u + gap;
       }
-      return M_ALL;
+      return test_.mask;
     }
-    default: return t / u % 2 == 0 ? M_ALL : 0;
+    default: return t / u % 2 == 0 ? test_.mask : 0;
   }
 }
 
@@ -426,7 +446,7 @@ void Glove::startBench(const TestRequest& r) {
       : batt_ >= BATT_STAGE3 ? "電量太低"
       : life_ == LC_TEST && !service_ ? "正在做震動預實驗" : nullptr;
   if (bench_.active()) endBench(TV_STOPPED, "換成新的測試");
-  if (!why && !bench_.start(now_, r)) why = "馬達編號不對";
+  if (!why && !bench_.start(now_, r, settingDuty())) why = "馬達編號不對";
   if (why) testResult(now_, r.item, TV_REJECTED, 0, why);
   else benchFromPhone_ = r.fromPhone;
 }
@@ -471,6 +491,9 @@ bool Glove::setService(uint32_t now, bool on) {
   test_.pattern = PAT_NONE;
   if (!on) {
     readyAt_ = now;                            // 感測器剛恢復，重新給一段完整的時間才檢查資料年齡
+    temp_ = Temp();                            // 監看之前的讀值不能拿來警示
+    nav_ = Nav();
+    near_ = anyNear_ = false;
     setLife(LC_RUNNING);
   }
   return true;
@@ -480,6 +503,7 @@ bool Glove::setService(uint32_t now, bool on) {
 Output Glove::tick(uint32_t now) {
   now_ = now;
   parser_.tick(now, onPacketThunk, this);
+  if (life_ == LC_INIT && now > INIT_MAX_MS) sensorsReady(now);   // 有感測器一直啟動不完：不等它，讓另一顆先開始警示
   updateLink();
   updateLife();
   updateAlerts();
@@ -499,8 +523,7 @@ Output Glove::tick(uint32_t now) {
 
 Output Glove::think() {
   uint32_t now = now_;
-  Output out = {};
-  uint8_t cap = dutyCap();
+  const uint8_t cap = dutyCap();
   if (bench_.active()) {
     // 測試最久十幾秒，期間壓過一般回饋與異常告知（感測器壞掉時也要能測馬達），但不能壓過危險警示
     if (alerts_) endBench(TV_STOPPED, "出現危險警示，測試中斷");
@@ -509,40 +532,47 @@ Output Glove::think() {
     else if (bench_.tick(now, cap)) testResult(now, bench_.item(), TV_RUNNING, bench_.step(cap), "");
     else if (bench_.finished()) endBench(TV_CHECK, "震完了，請確認感覺到的位置和編號一致");
   }
-  if (bench_.active()) {
+
+  uint8_t want, duty[6];                       // 要動的馬達與各自的強度；保護上限最後一起套用
+  bool buzzer = false;
+  const bool benching = bench_.active();
+  if (benching || life_ == LC_TEST) {
     ArbiterIn quiet;
     quiet.mute = true;
+    quiet.fault = faultShown_;
     arb_.tick(now, quiet);
-    uint8_t on = stagger_.step(bench_.motors(now)), duty = bench_.duty(cap);
-    for (int i = 0; i < 6; i++) if (on & (1 << i)) out.duty[i] = duty;
-    return out;
+    want = benching ? bench_.motors(now) : testMotors();
+    if (benching) memset(duty, bench_.duty(cap), 6);
+    else memcpy(duty, test_.duty, 6);
+  } else {
+    want = feedback(now);
+    const Phrase& cur = arb_.current();
+    memset(duty, settingDuty() * cur.strength / 255, 6);
+    buzzer = want && cur.buzzer && params[P_BUZZER];
   }
-  if (life_ == LC_TEST) {
-    arb_.tick(now, [] { ArbiterIn m; m.mute = true; return m; }());
-    uint8_t on = testMotors();
-    if (now - test_.t0 >= test_.dur) test_.pattern = PAT_NONE;
-    for (int i = 0; i < 6; i++) if (!test_.duty[i]) on &= (uint8_t)~(1 << i);
-    on = stagger_.step(on);
-    for (int i = 0; i < 6; i++)
-      if (on & (1 << i)) out.duty[i] = test_.duty[i] < cap ? test_.duty[i] : cap;
-    return out;
-  }
+  Output out = {};
+  out.buzzer = buzzer;
+  uint8_t on = stagger_.step(want);
+  for (int i = 0; i < 6; i++)
+    if (on & (1 << i)) out.duty[i] = duty[i] < cap ? duty[i] : cap;
+  return out;
+}
 
+uint8_t Glove::feedback(uint32_t now) {
   ArbiterIn in;
-  if (batt_ == BATT_SHUTDOWN && !arb_.pending(N_SHUTDOWN)) down_ = true;
-  in.mute = life_ == LC_INIT || down_;
+  if (muted()) arb_.cancel(N_CLEARED);         // 靜音期間沒人感覺到警示，恢復後才說「解除」只會讓人搞不清楚
+  in.mute = life_ == LC_INIT || muted();
   in.fault = faultShown_;
   in.alerts = alerts_;
   in.battStage = batt_;
-  bool tofOk = !(errors_ & ERR_TOF), thermalOk = thermalWanted() && !(errors_ & ERR_THERMAL);
   if (features_ & FEAT_GRASP) {
     // 沒有標記 = 「看過了，不是尖銳物」；所以視覺不可用或尖銳物功能關閉時都要標記
     bool unconfirmed = !(visionOk_ && (features_ & FEAT_SHARP));
-    if (tofOk) in.background = phraseNav(nav_, near_, unconfirmed);
+    if (tofOk()) in.background = phraseNav(nav_, near_, unconfirmed);
     bool marked = in.background.pattern == PAT_UNKNOWN_OBJECT;
-    if (marked && !marked_) event(EVT_UNKNOWN_OBJECT, 0, 0, PAT_UNKNOWN_OBJECT, 0, navMm());
+    if (marked && !marked_) event(EVT_UNKNOWN_OBJECT, 0, 0, PAT_UNKNOWN_OBJECT, 0, eventMm(nav_.mm));
     marked_ = marked;
-  } else if ((features_ & FEAT_THERMAL) && thermalOk) {
+  } else if ((features_ & FEAT_THERMAL) && thermalOk()) {
     in.background = phraseTemp(temp_, params[P_HOT_WARN]);
   }
 
@@ -551,18 +581,8 @@ Output Glove::think() {
     arb_.cancel(N_MODE_OFF);
   }
   uint8_t want = arb_.tick(now, in), mask = (uint8_t)params[P_MOTOR_MASK];
-  if (!(mask & (M_WRIST_L | M_WRIST_R))) {     // 4 顆馬達的手套（1、3 號關閉）：腕側左右的提示改由同一側的 4、6 號震
-    if (want & M_WRIST_L) want |= M_TIP_L;
-    if (want & M_WRIST_R) want |= M_TIP_R;
-  }
-  want &= mask;
-  const Phrase& cur = arb_.current();
-  uint8_t on = stagger_.step(want);
-  uint8_t top = params[P_MOTOR_MAX] < cap ? (uint8_t)params[P_MOTOR_MAX] : cap;
-  for (int i = 0; i < 6; i++)
-    if (on & (1 << i)) out.duty[i] = (uint8_t)(top * cur.strength / 255);
-  out.buzzer = want && cur.buzzer && params[P_BUZZER];
-  return out;
+  if (want & ~mask & M_BACK) want |= M_SIDES;  // 後面那顆關閉：它的提示改由左右一起震
+  return want & mask;
 }
 
 }  // namespace ts

@@ -8,7 +8,6 @@
 namespace ts {
 
 constexpr uint8_t PROTO_VERSION = 1;
-constexpr uint8_t FW_MAJOR = 0, FW_MINOR = 2, FW_PATCH = 0;
 constexpr size_t MAX_PAYLOAD = 1536;           // 感測端送出
 constexpr size_t MAX_PAYLOAD_TO_SENSOR = 64;   // 感測端收到
 
@@ -17,7 +16,7 @@ enum MsgType : uint8_t {
   T_STATUS = 0x01, T_TOF_FRAME = 0x02, T_THERMAL_FRAME = 0x03, T_EVENT = 0x05, T_PARAM_VALUE = 0x06, T_LOG = 0x07,
   T_TEST_RESULT = 0x08,
   T_VISION_RESULT = 0x20, T_PARAM_SET = 0x21, T_PARAM_GET = 0x22, T_MODE_SET = 0x23, T_HAPTIC_TEST = 0x24,
-  T_STREAM_CTRL = 0x25, T_TEST_RUN = 0x26, T_HB_SENSOR = 0x40, T_HB_XIAO = 0x41,
+  T_STREAM_CTRL = 0x25, T_TEST_RUN = 0x26, T_HB_SENSOR = 0x40, T_HB_XIAO = 0x41, T_CAM_CONFIG = 0x42,
 };
 
 enum Lifecycle : uint8_t { LC_INIT, LC_CALIBRATING, LC_READY, LC_RUNNING, LC_LOW_BATTERY, LC_ERROR, LC_TEST };

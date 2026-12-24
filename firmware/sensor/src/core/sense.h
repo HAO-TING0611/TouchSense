@@ -12,21 +12,33 @@ constexpr uint16_t NAV_MAX_MM = 800;       // 輔助抓取的範圍 5–80 cm
 // ToF 相對手中心的位置（右手、手背朝上，負 = 拇指側 = 左）：設計值 36 mm。角度是 2026-12-24 扶正感測頭後，用一次放在正前方的瓶子量的，
 // 是暫時值：感測頭扭動、ToF 重插或換外殼後都要重量
 constexpr float TOF_X_MM = -36.0f, TOF_YAW_DEG = -1.0f;
-constexpr float SIDE_MM = 35.0f;           // 物體中心離手中心超過這個距離才算左或右
+constexpr float SIDE_MM = 35.0f;           // 物體中心離手中心超過這個距離才算左或右；比這一段寬的東西見 sense.cpp 的 offCenter
+// 熱像也在拇指側同樣遠的地方。24 欄看 75°，一欄 3.125°。熱的東西至少算 10 cm 遠，不知道多遠時當作 30 cm
+constexpr float THERMAL_X_MM = TOF_X_MM, THERMAL_COL_DEG = 3.125f;
+constexpr uint16_t HEAT_MIN_MM = 100, HEAT_UNKNOWN_MM = 300;
 
 struct Nav {
   uint16_t mm = DIST_NONE;                 // 最近距離（最近 3 幀的中位數）
+  uint16_t anyMm = DIST_NONE;              // 同上，但連桌面和桌上的東西也算：只給尖銳物警示用
   Side side = MIDDLE;
+};
+
+// 最近 3 個距離的中位數：單獨一幀的雜訊不算
+class Median3 {
+ public:
+  uint16_t add(uint16_t mm);
+ private:
+  uint16_t h_[3] = {DIST_NONE, DIST_NONE, DIST_NONE};
+  uint8_t at_ = 0;
 };
 
 class NavFilter {
  public:
   Nav update(const uint16_t mm[64]);       // 0 = 無效區塊
  private:
-  uint16_t hist_[3] = {DIST_NONE, DIST_NONE, DIST_NONE};
-  uint8_t at_ = 0;
+  Median3 near_, any_;
   bool seen_ = false;
-  float x_ = 0;                            // 平滑後的物體中心，離手中心幾 mm，負 = 左
+  float x_ = 0;                            // 平滑後的 offCenter：離手中心幾 mm，負 = 左
   Nav out_;
 };
 
@@ -45,16 +57,16 @@ inline int thermalUpright(int i) {
 void dropWindowGlare(uint16_t mm[64]);
 
 // 找最近物體之前，先拿掉下方的桌面：第 5、6 列（從 0 算）的讀值排成一個往前延伸的平面時，平面上和平面下的格子都設成 0。
-// 最下面一列要和上一列看到同樣的東西才算數（那一列最容易讀到窗口邊緣）。
 // 代價：平放在桌上、很矮的東西會和桌面一起被拿掉。只改 mm 這一份，送給手機的距離圖不受影響
 void dropTable(uint16_t mm[64]);
 
-// 取第 2 熱與第 2 冷的像素：單一壞點或讀取雜訊不會變成警示
-Temp readTemp(const int16_t c100[768]);
+// 取第 2 熱與第 2 冷的像素：單一壞點或讀取雜訊不會變成警示。
+// 熱區的左右和距離一樣從手中心算，所以要知道它多遠：mm = 目前引導的距離，DIST_NONE = 不知道。App 有一樣的規則（link/Heat.kt）
+Temp readTemp(const int16_t c100[768], Side was = MIDDLE, uint16_t mm = DIST_NONE);
 
-// 越過門檻成立，退回 hyst 以上才解除（第 9.2 節）
-inline bool above(bool was, int32_t v, int32_t limit, int32_t hyst) { return was ? v > limit - hyst : v >= limit; }
-inline bool below(bool was, int32_t v, int32_t limit, int32_t hyst) { return was ? v < limit + hyst : v <= limit; }
+// 越過門檻成立，退回 hyst 以上才解除（第 9.2 節）。hyst 是 0 時，剛好在門檻上算成立
+inline bool above(bool was, int32_t v, int32_t limit, int32_t hyst) { return v >= limit || (was && v > limit - hyst); }
+inline bool below(bool was, int32_t v, int32_t limit, int32_t hyst) { return v <= limit || (was && v < limit + hyst); }
 
 // 最近 3 筆視覺結果中 2 筆危險就成立，3 筆都沒有才解除
 class HazardVote {

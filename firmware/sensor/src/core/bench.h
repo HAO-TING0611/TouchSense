@@ -34,7 +34,7 @@ template <class T, int N> class Ring {
 
 class Bench {
  public:
-  bool start(uint32_t now, const TestRequest& r);      // 參數不合理時回傳 false
+  bool start(uint32_t now, const TestRequest& r, uint8_t setting);   // setting：沒有指定強度時用的。參數不合理時回傳 false
   void stop() { item_ = TI_STOP; }
   bool active() const { return item_ != TI_STOP; }
   bool finished() const { return finished_; }

@@ -1,27 +1,8 @@
-#include <math.h>
 // 電腦上跑的測試：不需要開發板。執行 test\run.cmd。
-#include <stdio.h>
-#include <stdlib.h>
-#include <string>
-#include <vector>
+#include <math.h>
+#include "harness.h"
 #include "../src/core/glove.h"
 using namespace ts;
-
-static int failures = 0, checks = 0;
-#define CHECK(c) do { checks++; if (!(c)) { failures++; printf("  失敗 %s:%d  %s\n", __FILE__, __LINE__, #c); } } while (0)
-#define TEST(name) static void name(); static Reg reg_##name(#name, name); static void name()
-struct Reg { Reg(const char* n, void (*f)()) { all().push_back({n, f}); }
-  static std::vector<std::pair<const char*, void (*)()>>& all() { static std::vector<std::pair<const char*, void (*)()>> v; return v; } };
-
-static std::string vectorDir;
-static std::vector<uint8_t> load(const char* name) {
-  std::vector<uint8_t> v;
-  FILE* f = fopen((vectorDir + "/" + name).c_str(), "rb");
-  if (!f) { printf("  找不到測試向量 %s/%s\n", vectorDir.c_str(), name); failures++; return v; }
-  for (int c; (c = fgetc(f)) != EOF;) v.push_back((uint8_t)c);
-  fclose(f);
-  return v;
-}
 
 // ------------------------------------------------------------------ 模擬：每 5 ms 一步，餵感測資料與心跳
 struct Msg { uint32_t t; uint8_t type, seq; std::vector<uint8_t> p; };
@@ -31,7 +12,8 @@ struct Sim {
   uint32_t t = 0;
   // 世界的狀態
   uint16_t dist = 600; int col = 3;              // 0 = 前方沒有東西
-  int16_t hot = 2500, cold = 2000;
+  const uint16_t* view = nullptr;                // 有設定時，距離整張用這一張
+  int16_t hot = 2500, cold = 2000; int hotCol = 5;
   bool tof = true, thermal = true, xiao = false, phone = false, vision = false;
   uint8_t cls = HAZ_NONE, conf = 230;
   std::vector<Msg> sent;
@@ -58,13 +40,13 @@ struct Sim {
     t += 5;
     if (tof && t % 65 == 0) {
       uint16_t mm[64];
-      for (int i = 0; i < 64; i++) mm[i] = dist && i % 8 == col ? dist : 0;
+      for (int i = 0; i < 64; i++) mm[i] = view ? view[i] : dist && i % 8 == col ? dist : 0;
       g.onTof(t, mm);
     }
     if (thermal && t % 125 == 0) {
       static int16_t c[768];
       for (int i = 0; i < 768; i++) c[i] = 2200;
-      c[5] = c[6] = hot; c[700] = c[701] = cold;
+      c[hotCol] = c[hotCol + 1] = hot; c[700] = c[701] = cold;
       g.onThermal(t, c);
     }
     if (xiao && t % 200 == 0) {
@@ -188,7 +170,10 @@ TEST(params_follow_the_table) {
   CHECK(reply(P_HOT_WARN, 5500) == std::make_pair((int)RES_OK, 5500));
   CHECK(reply(P_HOT_WARN, 6000) == std::make_pair((int)RES_REJECTED, 5500));   // 不可高於強預警
   CHECK(reply(P_DIST_ALERT, 5) == std::make_pair((int)RES_CLAMPED, 50));
-  CHECK(reply(P_MOTOR_MASK, 0xC0) == std::make_pair((int)RES_REJECTED, 0x3F)); // 不可全部關掉
+  CHECK(Params()[P_MOTOR_MASK] == 0x3A);
+  CHECK(reply(P_MOTOR_MASK, 0x3F) == std::make_pair((int)RES_CLAMPED, 0x3A));  // 舊的 6 顆設定：只留有裝的 4 顆。開機載入時走同一個 Params::set
+  CHECK(reply(P_MOTOR_MASK, 0x05) == std::make_pair((int)RES_REJECTED, 0x3A)); // 只剩沒裝的 1、3 號，等於全部關掉
+  CHECK(reply(P_MOTOR_MASK, 0xC0) == std::make_pair((int)RES_REJECTED, 0x3A)); // 不可全部關掉
   CHECK(reply(0x30, 1) == std::make_pair((int)RES_UNKNOWN_ID, 0));
   s.run(1100);
   CHECK(s.g.paramsToSave(s.t));
@@ -236,6 +221,25 @@ TEST(temperature_ignores_one_bad_pixel) {
   CHECK(readTemp(c).hot == 7000 && readTemp(c).hotSide == RIGHT);
   for (int i = 0; i < 768; i++) c[i] = TEMP_INVALID;
   CHECK(readTemp(c).hot == TEMP_INVALID);
+}
+
+TEST(warm_side_is_judged_from_the_middle_of_the_hand) {                      // 熱像裝在拇指側：正前方的東西在畫面偏右
+  auto side = [](int x, uint16_t mm, uint16_t told) {                         // x：離手中心幾 mm；mm：真正多遠；told：引導的距離
+    int16_t c[768];
+    for (auto& v : c) v = 2200;
+    int col = (int)lroundf(15.5f + atan2f(x - THERMAL_X_MM, mm) / 0.0174533f / THERMAL_COL_DEG);
+    CHECK(col >= 4 && col < 28);
+    c[32 * 9 + col] = c[32 * 10 + col] = 4000;
+    return readTemp(c, MIDDLE, told).hotSide;
+  };
+  for (uint16_t mm : {100, 300}) CHECK(side(0, mm, mm) == MIDDLE);
+  CHECK(side(-80, 100, 100) == LEFT && side(-100, 300, 300) == LEFT && side(100, 300, 300) == RIGHT && side(90, 200, 200) == RIGHT);
+  CHECK(side(0, 300, DIST_NONE) == MIDDLE && side(100, 300, DIST_NONE) == RIGHT);   // 不知道多遠：當作 30 cm
+  CHECK(side(36, 100, 40) == RIGHT);                                          // 引導的距離比 10 cm 近：當作 10 cm。照 4 cm 算會變成中間
+  Sim s; s.boot(); s.hot = 4000; s.hotCol = 21; s.dist = 100; s.run(1000);
+  CHECK(s.g.temp().hotSide == MIDDLE);
+  s.dist = 0; s.run(1000); CHECK(s.g.temp().hotSide == RIGHT);                // 沒有目標
+  s.dist = 100; s.run(1000); s.tof = false; s.run(1000); CHECK(s.g.temp().hotSide == RIGHT);   // 距離是舊的，不能用
 }
 
 TEST(thermal_module_turned_90_degrees_is_shown_upright) {
@@ -324,6 +328,61 @@ TEST(side_is_judged_from_the_middle_of_the_hand) {
   }
 }
 
+TEST(wide_things_in_front_are_in_the_middle) {                               // 感測器在拇指側，看到的一段偏左；從 from 到 to 是離手中心幾 mm
+  auto side = [](int from, int to, uint16_t away) {
+    NavFilter f; Nav n; uint16_t mm[64];
+    for (int i = 0; i < 64; i++) {
+      float x = TOF_X_MM + away * tanf((i % 8 - 3.5f) * 0.0981748f + TOF_YAW_DEG * 0.0174533f);
+      mm[i] = x >= from && x <= to ? away : 1500;
+    }
+    for (int k = 0; k < 5; k++) n = f.update(mm);
+    return n.side;
+  };
+  for (uint16_t away : {120, 150, 300, 600}) CHECK(side(-2000, 2000, away) == MIDDLE && side(-150, 150, away) == MIDDLE);   // 牆、30 cm 寬的箱子
+  for (uint16_t away : {300, 600}) CHECK(side(-350, -50, away) == LEFT && side(50, 350, away) == RIGHT);                    // 箱子往旁邊移 20 cm
+  uint16_t bottle[64];                                                       // 左邊的瓶子連著一樣遠的一排桌面：不會變得和桌面一樣寬
+  for (int i = 0; i < 64; i++) bottle[i] = i / 8 == 6 ? 390 : i >= 8 && i < 48 && (i % 8 == 1 || i % 8 == 2) ? 380 : 1500;
+  CHECK(NavFilter().update(bottle).side == LEFT);
+  auto warm = [](int from, int to, uint16_t away) {
+    int16_t c[768];
+    for (int i = 0; i < 768; i++) {
+      float x = THERMAL_X_MM + away * tanf((i % 32 - 15.5f) * THERMAL_COL_DEG * 0.0174533f);
+      c[i] = i % 32 < 4 || i % 32 >= 28 ? TEMP_INVALID : x >= from && x <= to ? 6000 : 2200;
+    }
+    return readTemp(c, MIDDLE, away).hotSide;
+  };
+  for (uint16_t away : {100, 200}) CHECK(warm(-140, 140, away) == MIDDLE);    // 28 cm 的鍋子
+  CHECK(warm(-340, -60, 200) == LEFT && warm(60, 340, 300) == RIGHT);
+  CHECK(warm(2000, 2000, 300) == MIDDLE);                                    // 到處一樣熱
+}
+
+TEST(slightly_oblique_wall_is_in_the_middle) {
+  const uint16_t real[64] = {                              // 2026-12-24 實錄的一幀：只有牆和桌面。最近的格子集中在左邊
+    344, 347, 349, 354, 357, 359, 365, 369,
+    351, 352, 356, 362, 364, 367, 375, 375,
+    355, 359, 366, 369, 369, 376, 378, 382,
+    359, 362, 371, 369, 375, 381, 386, 390,
+    275, 295, 311, 302, 314, 331, 351, 356,
+    182, 190, 209, 206, 214, 220, 227, 248,
+    0, 0, 0, 150, 153, 161, 167, 173,
+    0, 0, 0, 117, 130, 109, 107, 0};
+  NavFilter f;
+  Nav n;
+  for (int k = 0; k < 10; k++) n = f.update(real);
+  CHECK(n.mm == 344 && n.side == MIDDLE);
+}
+
+TEST(stray_warm_pixels_do_not_make_a_mug_wide) {
+  auto side = [](int rows, int from, int to, int strays, int col, uint16_t mm) {   // 第 from–to 欄的杯子，第 col 欄另外有幾個一樣熱的像素
+    int16_t t[768];
+    for (int i = 0; i < 768; i++) t[i] = i / 32 >= 8 && i / 32 < 8 + rows && i % 32 >= from && i % 32 <= to ? 6000 : 2200;
+    for (int k = 0; k < strays; k++) t[(12 + k) * 32 + col] = 6000;
+    return readTemp(t, MIDDLE, mm).hotSide;
+  };
+  for (int n : {0, 1, 4}) CHECK(side(8, 6, 12, n, 26, 300) == LEFT && side(8, 22, 27, n, 5, 300) == RIGHT);
+  for (int n : {0, 1, 2}) CHECK(side(4, 9, 10, n, 26, 500) == LEFT && side(4, 24, 25, n, 5, 500) == RIGHT);   // 遠的杯子只有 8 個像素
+}
+
 TEST(wall_right_behind_the_bottle_does_not_pull_the_side) {
   const uint16_t real[64] = {                              // 2026-12-24 實錄（中位數）：瓶子約 34 cm、在中間，牆在它後面約 2 cm
     354, 355, 359, 363, 365, 337, 363, 379,
@@ -377,6 +436,7 @@ TEST(hot_alert_threshold_hysteresis_and_latency) {
   t0 = s.t; s.hot = 4600; s.run(4000);
   CHECK(!s.g.alerts() && s.count(PAT_ALERT_CLEARED, t0) == 1);
   s.cold = 400; s.run(500); CHECK(s.g.alerts() == 1 << ALERT_COLD);
+  CHECK(above(true, 5000, 5000, 0) && below(true, 150, 150, 0));             // 遲滯設成 0 時，剛好在門檻上不能一直開關
 }
 
 TEST(sharp_alert_needs_vision_and_distance) {
@@ -397,6 +457,40 @@ TEST(sharp_alert_within_200ms_once_near) {
   s.cls = HAZ_POINT;
   while (!s.g.alerts() && s.t < t0 + 1000) s.step();
   CHECK(s.t - t0 <= 200);
+}
+
+// 手往下斜 30° 看桌面的距離圖，h = 感測頭離桌面幾 mm。薄的東西平放在桌上，讀到的就是桌面的距離
+static void tableView(uint16_t mm[64], float h) {
+  for (int i = 0; i < 64; i++) mm[i] = (uint16_t)(h / (tanf((i / 8 - 3.5f) * 0.0981748f) * 0.8660f + 0.5f));
+}
+
+TEST(sharp_thing_flat_on_a_table_warns_although_the_table_is_hidden) {
+  uint16_t far[64], near[64];
+  tableView(far, 200); tableView(near, 105);
+  Sim s; s.boot(); s.connect(); s.cls = HAZ_BLADE;
+  s.view = far; s.run(1500); CHECK(!s.g.alerts() && s.g.nav().anyMm > 200);   // 最近的桌面還在 24 cm 外
+  s.view = near; s.run(65); s.view = far; s.run(300); CHECK(!s.events(EVT_ALERT_ON, 0));   // 單獨一幀的雜訊不算
+  s.view = near; uint32_t t0 = s.t; s.run(1500);
+  CHECK(s.g.nav().mm == DIST_NONE && s.g.nav().anyMm <= 150);                 // 引導照樣看不到桌面
+  CHECK(s.g.alerts() == 1 << ALERT_SHARP && s.count(PAT_DANGER, t0) > 0 && s.count(PAT_NAV, t0) == 0);
+  CHECK(s.events(EVT_ALERT_ON, t0) == 1);
+  for (auto& m : s.sent) if (m.t > t0 && m.type == T_EVENT && m.p[4] == EVT_ALERT_ON) CHECK(get16(&m.p[10]) == s.g.nav().anyMm);
+  s.cls = HAZ_NONE; s.run(2000); CHECK(!s.g.alerts());                        // 只有桌面、沒看到尖銳物：不警示
+}
+
+TEST(window_edge_does_not_make_a_far_sharp_thing_near) {
+  const uint16_t real[64] = {                              // 2026-12-24 實錄（中位數）：瓶子約 28 cm，下面的桌面約 17 cm。最下面一列的 65–143 是窗口邊緣，上一列沒有看到
+    401, 395, 391, 387, 385, 382, 380, 379,
+    405, 399, 396, 394, 391, 388, 385, 382,
+    407, 403, 402, 399, 396, 394, 391, 387,
+    412, 407, 406, 402, 399, 397, 395, 392,
+    395, 389, 281, 285, 290, 384, 388, 387,
+    260, 265, 280, 278, 264, 295, 301, 307,
+    176, 0, 169, 193, 198, 201, 206, 211,
+    65, 0, 64, 98, 122, 86, 143, 0};
+  Sim s; s.boot(); s.connect(); s.cls = HAZ_SCISSORS;
+  s.view = real; s.run(2000);
+  CHECK(!s.g.alerts() && s.g.nav().anyMm == 169);
 }
 
 TEST(every_feature_combination) {
@@ -511,7 +605,7 @@ TEST(grasp_feedback_is_strong_enough_to_feel) {
         if (s.out.duty[i]) { n++; on[i]++; CHECK(s.out.duty[i] == s.g.dutyCap()); } else on[i] = 0;
         if (on[i] > longest) longest = on[i];
       }
-      CHECK(n <= 1);                                                         // 一次一顆，不會和六顆一起震的警示搞混
+      CHECK(n <= 1);                                                         // 一次一顆，不會和四顆一起震的警示搞混
     }
     CHECK(longest * 5 >= 190 && longest * 5 <= 210);
   }
@@ -590,33 +684,60 @@ TEST(motors_start_one_by_one_and_respect_the_cap) {
     CHECK((started & (started - 1)) == 0);
     before = s.motors();
   }
-  CHECK(steps == 5);
-  CHECK(s.out.duty[0] == 173);                                              // 不知道電壓：3.0 ÷ 4.4
+  CHECK(steps == 3);
+  CHECK(s.out.duty[1] == 173);                                              // 不知道電壓：3.0 ÷ 4.4
   s.g.onBattery(true, 4000, 80, 0); s.step(); CHECK(s.g.dutyCap() == 191);
   s.g.onBattery(true, 4000, 80, PWR_USB_PRESENT); CHECK(s.g.dutyCap() == 173);
   s.g.onBattery(true, 2900, 80, 0); CHECK(s.g.dutyCap() == 255);
 }
 
-TEST(four_motor_glove_keeps_left_and_right) {
-  const uint8_t FOUR = M_WRIST_M | M_TIP_L | M_TIP_M | M_TIP_R;
-  auto felt = [](Sim& s, uint32_t ms) { uint8_t m = 0; for (uint32_t end = s.t + ms; s.t < end;) { s.step(); m |= s.motors(); } return m; };
-  for (int four = 0; four < 2; four++) {
-    Sim s; s.boot(); s.connect();
-    if (four) s.setParam(P_MOTOR_MASK, FOUR);
-    s.fromPhone(T_MODE_SET, {FEAT_THERMAL}); s.run(1500);
-    s.hot = 4000; s.run(1500);
-    CHECK(felt(s, 1000) == (four ? M_TIP_L : M_WRIST_L));                     // 熱源在左邊
-    s.hot = 6500; s.run(1500); CHECK(felt(s, 2000) == (four ? FOUR : (uint8_t)M_ALL)); // 危險：有裝的全部震
-    Sim q; q.boot(); q.connect();
-    if (four) q.setParam(P_MOTOR_MASK, FOUR);
-    q.fromPhone(T_MODE_SET, {0}); q.run(3000);
-    q.g.onBattery(true, 3600, 15, 0);
-    CHECK((felt(q, 1500) & ~M_WRIST_M) == (four ? M_TIP_L | M_TIP_R : M_WRIST_L | M_WRIST_R));   // 低電量；中間那顆可能還在播別的告知
+TEST(weakest_strength_still_starts_the_motors) {
+  auto duty = [](int32_t setting, uint16_t mv) {                               // 危險警示時的輸出強度
+    Sim s; s.boot(); s.g.onBattery(true, mv, 80, 0); s.g.setParam(s.t, P_MOTOR_MAX, setting);
+    s.hot = 7000; s.run(500);
+    CHECK(s.motors() == M_ALL);
+    return (int)s.out.duty[1];
+  };
+  for (uint16_t mv = 3000; mv <= 4300; mv = (uint16_t)(mv + 100)) {
+    const int weak = duty(64, mv), middle = duty(160, mv), strong = duty(255, mv);
+    CHECK(weak * mv / 255 >= (int)MOTOR_START_MV - 20 && weak * mv / 255 <= (int)MOTOR_START_MV);   // 不管電池剩多少都一樣
+    CHECK(weak < middle && middle < strong && strong == 255 * (int)MOTOR_MAX_MV / mv);
   }
-  Sim s; s.boot(); s.connect();                                               // 6 顆的手套只關 1 號：不換邊、不補
-  s.setParam(P_MOTOR_MASK, M_ALL & ~M_WRIST_L);
-  s.fromPhone(T_MODE_SET, {0}); s.run(3000);
-  s.g.onBattery(true, 3600, 15, 0); CHECK((felt(s, 1500) & ~M_WRIST_M) == M_WRIST_R);
+}
+
+TEST(every_prompt_uses_motors_that_exist) {                                  // 用到沒裝的馬達 = 使用者什麼都感覺不到
+  std::vector<Phrase> all = {phraseFault()};
+  for (int k = ALERT_SHARP; k < ALERT_KINDS; k++) all.push_back(phraseAlert((AlertKind)k));
+  for (int n = 0; n < NOTICES; n++) all.push_back(phraseNotice((Notice)n, BATT_STAGE2));
+  for (Side side : {LEFT, MIDDLE, RIGHT}) {
+    Nav nav; nav.mm = 100; nav.side = side; all.push_back(phraseNav(nav, true, true));
+    Temp temp; temp.hot = 4000; temp.hotSide = side; all.push_back(phraseTemp(temp, 5000));
+  }
+  for (auto& p : all) {
+    CHECK(p.n > 0);
+    for (int i = 0; i < p.n; i++) CHECK(p.step[i].motors && !(p.step[i].motors & ~0x3A));
+  }
+}
+
+TEST(prompts_tell_left_from_right) {
+  const struct { Side side; uint8_t nav, temp; } PLACES[] = {{LEFT, M_LEFT, M_LEFT}, {MIDDLE, M_FRONT, M_BACK}, {RIGHT, M_RIGHT, M_RIGHT}};
+  for (auto& p : PLACES) {
+    Nav nav; nav.mm = 600; nav.side = p.side; CHECK(phraseNav(nav, false, false).step[0].motors == p.nav);
+    Temp temp; temp.hot = 4000; temp.hotSide = p.side; CHECK(phraseTemp(temp, 5000).step[0].motors == p.temp);
+  }
+  Phrase link = phraseNotice(N_LINK, 0);                                      // 連線不穩：左、後、右輪流
+  CHECK(link.step[0].motors == M_LEFT && link.step[1].motors == M_BACK && link.step[2].motors == M_RIGHT);
+  auto felt = [](Sim& s, uint32_t ms) { uint8_t m = 0; for (uint32_t end = s.t + ms; s.t < end;) { s.step(); m |= s.motors(); } return m; };
+  Sim h; h.boot(); h.connect();
+  h.fromPhone(T_MODE_SET, {FEAT_THERMAL}); h.run(1500);
+  h.hot = 4000; h.run(1500); CHECK(felt(h, 1000) == M_LEFT);                  // 熱源在左邊
+  h.hot = 6500; h.run(1500); CHECK(felt(h, 2000) == M_ALL);                   // 危險：全部震
+  for (int off : {0, (int)M_LEFT}) {                                          // 低電量是左右一起震；只關左邊那顆時不換邊、不補
+    Sim s; s.boot(); s.connect();
+    s.setParam(P_MOTOR_MASK, M_ALL & ~off);
+    s.fromPhone(T_MODE_SET, {0}); s.run(3000);
+    s.g.onBattery(true, 3600, 15, 0); CHECK((felt(s, 1500) & ~M_BACK) == (M_SIDES & ~off));   // 後面那顆可能還在播別的告知
+  }
 }
 
 TEST(low_battery_stages) {
@@ -630,6 +751,28 @@ TEST(low_battery_stages) {
   s.g.onBattery(true, 3200, 2, 0); s.run(5000);
   CHECK(s.count(PAT_SHUTDOWN_IMMINENT, t0) == 1);
   s.dist = 100; s.run(2000); CHECK(!s.motors());
+}
+
+TEST(silence_of_an_empty_battery_ends_with_usb_power) {
+  Sim s; s.boot(); s.g.onBattery(true, 3500, 6, 0); s.run(3000);
+  uint32_t t0 = s.t;
+  s.g.onBattery(true, 3200, 2, 0); CHECK(!s.g.muted()); s.run(4000);
+  CHECK(s.g.muted() && s.count(PAT_SHUTDOWN_IMMINENT, t0) == 1);
+  s.dist = 100; s.run(2000); CHECK(s.g.alerts() && !s.motors()); t0 = s.t;
+  s.g.onBattery(true, 3300, 2, PWR_USB_PRESENT); CHECK(!s.g.muted()); s.run(3000);           // 階段沒變，警示馬上回來
+  CHECK(s.g.battStage() == BATT_SHUTDOWN && s.count(PAT_DANGER, t0, ALERT_DISTANCE) > 0);
+  CHECK(s.count(PAT_SHUTDOWN_IMMINENT, t0) == 0 && s.count(PAT_BATT_STAGE, t0) == 0);        // 說過的不再說
+  s.dist = 600; s.run(3000); t0 = s.t;
+  s.g.onBattery(true, 3200, 2, 0); s.run(4000);                                              // 還沒充到就拔掉：先說一次才安靜
+  CHECK(s.g.muted() && s.count(PAT_SHUTDOWN_IMMINENT, t0) == 1);
+  s.dist = 100; s.run(1000); s.dist = 600; s.run(1000); t0 = s.t;                            // 靜音期間來了又走的東西
+  s.g.onBattery(true, 3500, 12, PWR_USB_PRESENT); s.run(3000);
+  CHECK(s.g.battStage() == BATT_STAGE2 && s.count(PAT_ALERT_CLEARED, t0) == 0 && s.count(PAT_BATT_STAGE, t0) == 0);
+  Sim q; q.boot(); t0 = q.t; q.g.onBattery(true, 3500, 6, 0);                                // 「電量不足」還沒說完就用完了
+  q.g.onBattery(true, 3200, 2, 0); q.run(6000); q.g.onBattery(true, 3300, 2, PWR_USB_PRESENT); q.run(3000);
+  CHECK(q.count(PAT_SHUTDOWN_IMMINENT, t0) == 1 && q.count(PAT_BATT_STAGE, t0) == 0);
+  Sim u; u.boot(); t0 = u.t; u.g.onBattery(true, 3300, 2, PWR_USB_PRESENT); u.run(4000);     // 一開始就接著 USB：只說電量不足
+  CHECK(!u.g.muted() && u.count(PAT_SHUTDOWN_IMMINENT, t0) == 0 && u.count(PAT_BATT_STAGE, t0) == 1);
 }
 
 TEST(haptic_test_mode) {
@@ -666,17 +809,17 @@ static int results(const Sim& s, uint32_t since, uint8_t item, uint8_t verdict) 
 
 TEST(motor_test_works_without_sensors_and_ends_itself) {
   Sim s; s.boot();
-  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, 3)); CHECK(s.last(T_TEST_RESULT)->p[1] == TV_REJECTED);   // 手機還沒連穩
+  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, 5)); CHECK(s.last(T_TEST_RESULT)->p[1] == TV_REJECTED);   // 手機還沒連穩
   s.connect(); s.tof = s.thermal = false; s.run(3000);
   uint32_t t0 = s.t;
-  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, 3, 120, 400)); s.run(200);
-  CHECK(s.motors() == M_WRIST_R && s.out.duty[2] == 120 && results(s, t0, TI_MOTOR, TV_RUNNING) == 1);
-  CHECK(get16(&s.last(T_TEST_RESULT)->p[2]) == (3 << 8 | 120));
+  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, 5, 120, 400)); s.run(200);
+  CHECK(s.motors() == M_FRONT && s.out.duty[4] == 120 && results(s, t0, TI_MOTOR, TV_RUNNING) == 1);
+  CHECK(get16(&s.last(T_TEST_RESULT)->p[2]) == (5 << 8 | 120));
   s.run(200); CHECK(results(s, t0, TI_MOTOR, TV_CHECK) == 1);
-  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, 0, 0, 60000)); s.run(200); CHECK(s.motors() == M_ALL && s.out.duty[0] == 173);
+  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, 0, 0, 60000)); s.run(200); CHECK(s.motors() == M_ALL && s.out.duty[1] == 173);
   s.run(4700); CHECK(s.motors() == M_ALL && results(s, t0, TI_MOTOR, TV_CHECK) == 1);
   s.run(200); CHECK(results(s, t0, TI_MOTOR, TV_CHECK) == 2);                 // 最久 5 秒
-  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, 7)); CHECK(s.last(T_TEST_RESULT)->p[1] == TV_REJECTED);
+  for (uint8_t none : {1, 3, 7}) { s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, none)); CHECK(s.last(T_TEST_RESULT)->p[1] == TV_REJECTED); }
   s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR_RAMP, 0)); CHECK(s.last(T_TEST_RESULT)->p[1] == TV_REJECTED);
 }
 
@@ -685,7 +828,7 @@ TEST(motor_sequence_and_ramp) {
   std::vector<uint8_t> order; uint8_t was = 0;
   s.g.runTest(s.t, TestRequest(TI_MOTOR_SEQ, 0, 0, 0, false));
   for (int i = 0; i < 1300; i++) { s.step(); if (s.motors() && !was) order.push_back(s.motors()); was = s.motors(); }
-  CHECK((order == std::vector<uint8_t>{1, 2, 4, 8, 16, 32}));
+  CHECK((order == std::vector<uint8_t>{M_BACK, M_LEFT, M_FRONT, M_RIGHT}));
   uint32_t t0 = s.t; int top = 0;
   s.g.runTest(s.t, TestRequest(TI_MOTOR_RAMP, 5, 0, 0, false));
   for (int i = 0; i < 3000; i++) { s.step(); if (s.out.duty[4] > top) { CHECK(s.out.duty[4] <= top + 40); top = s.out.duty[4]; } }
@@ -694,14 +837,24 @@ TEST(motor_sequence_and_ramp) {
   s.g.runTest(s.t, TestRequest(TI_STOP, 0, 0, 0, false)); s.step(); CHECK(!s.motors());
 }
 
+TEST(motor_test_without_a_strength_feels_like_a_warning) {
+  for (uint8_t item : {TI_MOTOR, TI_MOTOR_SEQ}) {
+    Sim s; s.boot(); s.g.onBattery(true, 3700, 80, 0); s.g.setParam(s.t, P_MOTOR_MAX, 64);
+    s.g.runTest(s.t, TestRequest(item, 2, 0, 500, false)); s.run(100);
+    const uint8_t tested = s.out.duty[1];
+    s.run(4500); s.hot = 7000; s.run(500);
+    CHECK(tested && tested < s.g.dutyCap() && tested == s.out.duty[1]);
+  }
+}
+
 TEST(motor_test_never_hides_danger) {
   Sim s; s.boot(); s.connect();
   s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR_SEQ)); s.run(300);
   uint32_t t0 = s.t; s.hot = 7000; s.run(700);
   CHECK(s.count(PAT_DANGER, t0) > 0 && results(s, t0, TI_MOTOR_SEQ, TV_STOPPED) == 1);
-  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, 1)); CHECK(s.last(T_TEST_RESULT)->p[1] == TV_REJECTED);
+  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, 4)); CHECK(s.last(T_TEST_RESULT)->p[1] == TV_REJECTED);
   s.hot = 2500; s.run(3000);
-  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR_RAMP, 1)); s.run(100);
+  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR_RAMP, 4)); s.run(100);
   t0 = s.t; s.phone = false; s.run(500); CHECK(results(s, t0, TI_MOTOR_RAMP, TV_STOPPED) == 1);   // 手機斷線就停
 }
 
@@ -725,6 +878,15 @@ TEST(wire_watch_pauses_warnings_and_comes_back) {
   s.run(1000); s.tof = s.thermal = true; s.run(200);
   CHECK(s.g.setService(s.t, false)); s.run(1000);
   CHECK(s.g.lifecycle() == LC_RUNNING && (s.g.alerts() & 1 << ALERT_HOT_STRONG) && s.count(PAT_SYSTEM_FAULT, t0) == 0);
+}
+
+TEST(wire_watch_forgets_how_near_the_blade_was) {
+  Sim s; s.boot(); s.connect(); s.cls = HAZ_BLADE; s.dist = 100; s.run(500);
+  CHECK(s.g.alerts() & 1 << ALERT_SHARP);
+  CHECK(s.g.setService(s.t, true)); s.dist = 600; s.tof = false; s.run(3000);   // 監看的時候刀拿遠了
+  const uint32_t t0 = s.t;
+  CHECK(s.g.setService(s.t, false)); s.run(200); s.tof = true; s.run(1000);
+  CHECK(s.g.lifecycle() == LC_RUNNING && s.count(PAT_DANGER, t0) == 0);
 }
 
 TEST(other_tests_are_queued_for_the_hardware_layer) {
@@ -762,15 +924,226 @@ TEST(broken_packets_do_nothing) {
   CHECK(s.g.features() == FEAT_ALL);
 }
 
-int main(int argc, char** argv) {
-  vectorDir = argc > 1 ? argv[1] : "../../../protocol/vectors";
-  int bad = 0;
-  for (auto& t : Reg::all()) {
-    int f = failures;
-    t.second();
-    printf("%s %s\n", failures == f ? "通過" : "失敗", t.first);
-    bad += failures != f;
+// ------------------------------------------------------------------ 2026-12-24 審查時找到的問題
+TEST(switching_sharp_off_is_not_a_lost_recognition) {   // 手機照規定停送結果，不能說成「辨識不可用」
+  Sim s; s.boot(); s.connect(); s.run(2000);
+  uint32_t t0 = s.t;
+  s.fromPhone(T_MODE_SET, {FEAT_THERMAL | FEAT_GRASP}); s.vision = false; s.run(4000);
+  CHECK(!s.g.visionOk() && s.count(PAT_MODE_CONFIRM, t0) == 1 && s.count(PAT_LINK_DEGRADED, t0) == 0);
+}
+
+TEST(notices_are_dropped_when_their_cause_is_gone) {
+  Sim s; s.boot(); s.connect(); s.run(2000);
+  s.hot = 7000; s.run(1000);
+  s.vision = false; s.run(800); s.vision = true; s.run(5000);                  // 警示期間辨識斷了一下，已經恢復
+  uint32_t t0 = s.t; s.hot = 2500; s.run(5000);
+  CHECK(s.count(PAT_ALERT_CLEARED, t0) == 1 && s.count(PAT_LINK_DEGRADED, t0) == 0);
+}
+
+TEST(one_failed_gauge_read_does_not_change_the_battery_stage) {
+  Sim s; s.boot(); s.connect(); s.thermal = false;
+  s.g.onBattery(true, 3500, 8, 0); s.run(5000);
+  uint32_t t0 = s.t; size_t n = s.played.size();
+  s.g.onBattery(false, 0, 0, 0); s.run(1000);
+  CHECK((s.g.errors() & ERR_FUEL_GAUGE) && !s.g.thermalWanted());
+  s.g.onBattery(true, 3500, 8, 0); s.run(5000);
+  CHECK(s.count(PAT_SYSTEM_FAULT, t0) == 0 && s.count(PAT_BATT_STAGE, t0) == 0 && s.played.size() >= n);
+}
+
+TEST(thermal_camera_gets_time_to_start_after_charging) {
+  Sim s; s.boot(); s.connect(); s.hot = 7000; s.run(1000);
+  s.g.onBattery(true, 3500, 8, 0); s.run(500); s.thermal = false; s.hot = 2500; s.run(20000);
+  CHECK(s.g.temp().hot == TEMP_INVALID);                                      // 關掉之後不留舊的溫度
+  uint32_t t0 = s.t;
+  s.g.onBattery(true, 3700, 14, PWR_USB_PRESENT); s.run(1200); s.thermal = true; s.run(3000);
+  CHECK(s.count(PAT_SYSTEM_FAULT, t0) == 0 && !(s.g.errors() & ERR_THERMAL));
+  s.thermal = false; s.run(2000); CHECK(s.g.errors() & ERR_THERMAL);          // 真的壞掉還是要說
+}
+
+TEST(thermal_frames_without_any_valid_pixel_are_a_fault) {
+  Sim s; s.boot(); s.hot = 7000; s.run(1000); CHECK(s.g.alerts());
+  s.thermal = false;
+  static int16_t none[768];
+  for (auto& v : none) v = TEMP_INVALID;
+  uint32_t t0 = s.t;
+  for (int i = 0; i < 16; i++) { s.g.onThermal(s.t, none); s.run(125); }
+  CHECK((s.g.errors() & ERR_THERMAL) && s.count(PAT_SYSTEM_FAULT, t0) > 0);
+}
+
+TEST(glove_starts_warning_even_if_a_sensor_never_finishes_starting) {
+  Sim s; s.tof = false; s.hot = 7000; s.run(19000);
+  CHECK(s.g.lifecycle() == LC_INIT && !s.motors());
+  s.run(4000); CHECK((s.g.alerts() & 1 << ALERT_HOT_STRONG) && s.count(PAT_DANGER, 0) > 0);
+}
+
+TEST(stronger_danger_does_not_wait_for_the_long_pause) {
+  uint32_t worst = 0;
+  for (int start = 0; start < 50; start++) {
+    Sim s; s.boot(); s.hot = 5500; s.run(3000 + start * 40);
+    uint32_t t0 = s.t; s.hot = 7000;
+    while (!s.count(PAT_DANGER, t0, ALERT_HOT_STRONG) && s.t < t0 + 5000) s.step();
+    if (s.t - t0 > worst) worst = s.t - t0;
   }
-  printf("%d 項測試，%d 項失敗（%d 次檢查）\n", (int)Reg::all().size(), bad, checks);
-  return bad != 0;
+  CHECK(worst < 1500);
+}
+
+TEST(two_changes_in_a_row_are_both_confirmed) {
+  Sim s; s.boot(); s.connect(); s.run(2000);
+  uint32_t t0 = s.t;
+  s.fromPhone(T_MODE_SET, {FEAT_THERMAL | FEAT_GRASP}); s.run(300);
+  s.fromPhone(T_MODE_SET, {FEAT_GRASP}); s.run(3000);
+  CHECK(s.count(PAT_MODE_CONFIRM, t0) == 2);
+}
+
+TEST(cues_of_a_switched_off_back_motor_move_to_the_sides) {
+  Sim s; s.boot(); s.connect(); s.setParam(P_MOTOR_MASK, M_ALL & ~M_BACK); s.run(2000);
+  s.fromPhone(T_MODE_SET, {FEAT_THERMAL | FEAT_GRASP}); s.dist = 0;
+  uint8_t felt = 0; for (int i = 0; i < 200; i++) { s.step(); felt |= s.motors(); }
+  CHECK(felt == M_SIDES);
+}
+
+TEST(motor_test_does_not_restart_the_fault_alarm) {
+  Sim s; s.boot(); s.connect(); s.thermal = false; s.run(15000);                         // 三次連播已經結束，之後每 10 秒提醒一次
+  uint32_t t0 = s.t;
+  s.fromPhone(T_TEST_RUN, testRun(TI_MOTOR, 4, 100, 500)); s.run(9000);
+  CHECK(s.count(PAT_SYSTEM_FAULT, t0) <= 1);
+}
+
+TEST(losing_the_phone_after_switching_sharp_off_is_announced_once) {
+  Sim s; s.boot(); s.connect(); s.run(2000); uint32_t t0 = s.t;
+  s.fromPhone(T_MODE_SET, {6}); s.vision = false; s.run(1500);
+  CHECK(s.count(PAT_LINK_DEGRADED, t0) == 0);
+  s.phone = false; s.run(4000); CHECK(s.count(PAT_LINK_DEGRADED, t0) == 1);
+}
+
+TEST(a_phone_that_is_back_is_not_announced_as_lost) {
+  Sim s; s.boot(); s.connect(); s.fromPhone(T_MODE_SET, {6}); s.vision = false; s.run(4000);
+  s.hot = 7000; s.run(1000); uint32_t t0 = s.t;
+  s.phone = false; s.run(3000); s.phone = true; s.run(5000); s.hot = 2500; s.run(4000);
+  CHECK(s.count(PAT_ALERT_CLEARED, t0) == 1 && s.count(PAT_LINK_DEGRADED, t0) == 0);
+}
+
+TEST(low_battery_does_not_say_that_a_broken_camera_is_fine) {
+  Sim s; s.boot(); s.hot = 7000; s.thermal = false; s.run(4000);
+  uint32_t t0 = s.t;
+  s.g.onBattery(true, 3500, 8, 0); s.run(6000);
+  CHECK(s.count(PAT_ALERT_CLEARED, t0) == 0 && s.count(PAT_BATT_STAGE, t0) == 1);
+}
+
+TEST(a_second_broken_sensor_is_announced_too) {
+  Sim s; s.boot(); s.thermal = false; s.run(6500);                                       // 三次連播已經結束
+  uint32_t t0 = s.t;
+  s.tof = false; s.run(350); s.tof = true; s.run(1000); CHECK(s.count(PAT_SYSTEM_FAULT, t0) == 0);
+  s.tof = false; s.run(1500); CHECK(s.count(PAT_SYSTEM_FAULT, t0) >= 1);
+}
+
+TEST(readings_from_before_the_wire_watch_do_not_warn) {
+  Sim s; s.boot(); s.connect(); s.hot = 7000; s.run(1000);
+  s.g.setService(s.t, true); s.tof = s.thermal = false; s.run(5000);
+  uint32_t t0 = s.t;
+  s.g.setService(s.t, false); s.run(3000);                                               // 感測器沒有回來
+  CHECK(s.count(PAT_DANGER, t0) == 0 && s.count(PAT_SYSTEM_FAULT, t0) > 0);
+}
+
+TEST(warm_side_does_not_flicker_at_a_border) {
+  Temp t; int changes = 0;
+  for (int i = 0; i < 80; i++) {
+    static int16_t c[768];
+    for (auto& v : c) v = 2200;
+    c[i % 2 ? 19 : 20] = c[32 + 20] = 4000;    // 30 cm 遠時中心在離手中心 30 或 39 mm，右邊的界線是 35 mm
+    Side was = t.hotSide;
+    t = readTemp(c, was);
+    changes += t.hotSide != was;
+  }
+  CHECK(changes <= 1);
+}
+
+TEST(test_mode_is_refused_during_the_wire_watch) {
+  Sim s; s.boot(); s.connect(); CHECK(s.g.setService(s.t, true)); s.run(100);
+  uint32_t t0 = s.t;
+  for (int on = 0; on < 2; on++) { s.setParam(P_TEST_MODE, on); CHECK(s.last(T_PARAM_VALUE)->p[1] == RES_REJECTED); s.run(50); }
+  s.fromPhone(T_HAPTIC_TEST, {1, 0, PAT_TEST_CONST, 15, 0xF4, 0x01, 0, 160, 0, 0, 0, 255});
+  CHECK(s.last(T_EVENT)->p[4] == EVT_HAPTIC_TEST && s.last(T_EVENT)->p[5] == 1);
+  s.run(100); CHECK(!s.motors() && s.events(EVT_LIFECYCLE_CHANGED, t0) == 0 && s.g.lifecycle() == LC_TEST);
+}
+
+// ------------------------------------------------------------------ 「解除」只能在真的解除時說
+TEST(cleared_is_never_said_about_a_danger_nobody_measured_as_gone) {
+  for (int battery = 0; battery < 2; battery++) {                                        // 70 °C 一直在眼前
+    Sim s; s.boot(); s.connect(); s.hot = 7000; s.run(3000);
+    s.tof = false; s.run(2000); s.tof = true; s.run(3000);                               // 警示期間 ToF 壞了又好：「解除」在排隊
+    uint32_t t0 = s.t;
+    if (battery) s.g.onBattery(true, 3500, 8, 0);                                        // 電量低，關掉熱像
+    s.thermal = false; s.run(9000);
+    CHECK(!s.g.alerts() && s.count(PAT_ALERT_CLEARED, t0) == 0);
+    CHECK(s.count(battery ? PAT_BATT_STAGE : PAT_SYSTEM_FAULT, t0) >= 1);
+  }
+  Sim s; s.boot(); s.connect(); s.hot = 7000; s.cls = HAZ_BLADE; s.dist = 100; s.run(3000);
+  uint32_t t0 = s.t;
+  s.thermal = false; s.run(5000); s.cls = HAZ_NONE; s.dist = 600; s.run(5000);           // 刀子拿走了，但沒人知道燙的東西還在不在
+  CHECK(!s.g.alerts() && s.count(PAT_ALERT_CLEARED, t0) == 0);
+  s.cls = HAZ_BLADE; s.dist = 100; s.run(3000); s.cls = HAZ_NONE; s.dist = 600; s.run(5000);
+  CHECK(s.count(PAT_ALERT_CLEARED, t0) == 1);                                            // 之後新的一波只有刀子，照常說解除
+  t0 = s.t; s.hot = 2500; s.thermal = true; s.run(3000);
+  CHECK(s.count(PAT_ALERT_CLEARED, t0) == 1);                                            // 熱像恢復，量到安全了
+}
+
+TEST(sensor_that_fails_again_takes_back_the_waiting_cleared) {                           // 接觸不良：剛恢復又斷
+  Sim s; s.boot(); s.tof = false; s.run(700); CHECK(s.g.arbiter().current().pattern == PAT_SYSTEM_FAULT);
+  uint32_t t0 = s.t;
+  s.tof = true; s.run(130); CHECK(!(s.g.errors() & ERR_TOF) && s.g.arbiter().pending(N_CLEARED));
+  s.tof = false; s.run(5000); CHECK(s.count(PAT_ALERT_CLEARED, t0) == 0);
+  s.tof = true; s.run(3000); CHECK(s.count(PAT_ALERT_CLEARED, t0) == 1);
+}
+
+TEST(cleared_from_before_the_wire_watch_is_not_said_after_it) {
+  Sim s; s.boot(); s.connect(); s.hot = 7000; s.run(1000);
+  s.hot = 2500; while (!s.g.arbiter().pending(N_CLEARED) && s.t < 20000) s.step();
+  CHECK(s.g.setService(s.t, true)); s.tof = s.thermal = false; s.run(5000);
+  uint32_t t0 = s.t;
+  s.g.setService(s.t, false); s.run(5000);                                               // 感測器沒有回來
+  CHECK(s.count(PAT_ALERT_CLEARED, t0) == 0 && s.count(PAT_SYSTEM_FAULT, t0) > 0);
+}
+
+TEST(end_of_an_announced_fault_is_told_whichever_sensor_returns_first) {
+  int faults = 0;
+  for (int start = 0; start < 325; start += 5) {                                         // 感測頭的線鬆了一下，兩顆一起斷
+    Sim s; s.boot(); s.run(start); uint32_t t0 = s.t;
+    s.tof = s.thermal = false; s.run(550); s.tof = s.thermal = true; s.run(5000);
+    int told = s.count(PAT_SYSTEM_FAULT, t0) > 0;
+    faults += told;
+    CHECK(s.count(PAT_ALERT_CLEARED, t0) == told);
+  }
+  CHECK(faults > 50);
+}
+
+TEST(late_ready_does_not_make_a_dead_sensor_look_repaired) {                             // 20 秒就先開始了，30 秒 ToF 才放棄啟動
+  Sim s; s.tof = false; s.run(31000); CHECK(s.count(PAT_SYSTEM_FAULT, 0) >= 3);
+  s.g.sensorsReady(s.t); s.run(5000);
+  CHECK((s.g.errors() & ERR_TOF) && s.count(PAT_ALERT_CLEARED, 0) == 0 && s.events(EVT_RECOVERED, 0, DEG_SENSOR) == 0);
+}
+
+TEST(distances_from_before_a_gap_are_forgotten) {
+  for (int watch = 0; watch < 2; watch++) {                                              // 斷線或線路監看期間刀子拿走了，辨識還在報
+    Sim s; s.boot(); s.connect(); s.cls = HAZ_BLADE; s.dist = 100; s.run(2000); CHECK(s.g.alerts());
+    if (watch) s.g.setService(s.t, true);
+    s.tof = s.thermal = false; s.run(5000);
+    if (watch) s.g.setService(s.t, false);
+    s.run(100); uint32_t t0 = s.t;
+    s.dist = 0; s.tof = s.thermal = true; s.run(2000);
+    CHECK(s.events(EVT_ALERT_ON, t0) == 0 && s.count(PAT_DANGER, t0) == 0);
+  }
+  Sim s; s.boot(); s.connect(); s.cls = HAZ_BLADE; s.run(1000);                          // 反過來：恢復時刀子就在眼前，不能先說解除
+  s.tof = false; s.run(6000); uint32_t t0 = s.t;
+  s.dist = 100; s.tof = true; s.run(1500);
+  CHECK(s.g.alerts() == 1 << ALERT_SHARP && s.count(PAT_ALERT_CLEARED, t0) == 0);
+}
+
+TEST(old_times_do_not_look_new_when_the_clock_wraps) {                                   // 毫秒計時約 49.7 天歸零
+  const uint32_t ready = 3000000000u, camera = 0u - THERMAL_START_MS - 1;                // 開始的時間；thermalOffAt_ 的初始值
+  for (uint32_t again : {ready, camera}) {
+    Sim s; s.t = ready; s.boot(); s.thermal = false; s.run(6000); CHECK(s.count(PAT_SYSTEM_FAULT, 0) >= 3);
+    s.t = again - 5000; s.run(7000);
+    CHECK((s.g.errors() & ERR_THERMAL) && s.count(PAT_ALERT_CLEARED, 0) == 0);
+  }
 }

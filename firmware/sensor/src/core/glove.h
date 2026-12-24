@@ -9,8 +9,13 @@
 
 namespace ts {
 
-constexpr uint32_t TOF_MAX_AGE_MS = 200, THERMAL_MAX_AGE_MS = 500;
+constexpr uint8_t FW_MAJOR = 0, FW_MINOR = 2, FW_PATCH = 0;   // 感測端韌體版本
+constexpr uint32_t TOF_MAX_AGE_MS = 200, THERMAL_MAX_AGE_MS = 500, THERMAL_START_MS = 3000;
+constexpr uint32_t FAULT_HOLD_MS = 300;        // 感測器異常持續這麼久才告知
+constexpr uint32_t INIT_MAX_MS = 20000;
 constexpr uint32_t VISION_MAX_AGE_MS = 500, XIAO_MAX_AGE_MS = 1000;
+constexpr uint32_t MOTOR_MAX_MV = 3000;        // 馬達的額定電壓，任何輸出都不超過
+constexpr uint32_t MOTOR_START_MV = 2300;      // 保證轉得起來的電壓：1027 規格書 3-3 的值，還要戴著手套用 ramp 實際量過
 
 struct Output {
   uint8_t duty[6];
@@ -38,7 +43,6 @@ class Glove {
   void onUart(uint32_t now, const uint8_t* data, size_t len);
   void setFeatures(uint32_t now, uint8_t mask, ModeSource src);
   ParamResult setParam(uint32_t now, uint8_t id, int32_t value) { dirtyAt_ = now; return params.set(id, value); }
-  void log(uint32_t now, uint8_t level, const char* text);
 
   // ---- 硬體測試（第 8.17、8.18 節）。手機和序列埠都走這裡
   void runTest(uint32_t now, const TestRequest& r);                 // 馬達與蜂鳴器自己做，其餘交給 takeTest() 的呼叫端
@@ -46,7 +50,6 @@ class Glove {
   void testResult(uint32_t now, uint8_t item, uint8_t verdict, uint16_t value, const char* text);
   bool takeReport(TestReport* out);                                 // 每則結果同時留一份，給序列埠印出來
   bool setService(uint32_t now, bool on);                           // 線路監看：感測器停讀，期間沒有危險警示
-  bool service() const { return service_; }
   void beep(uint32_t now, uint16_t ms) { beepAt_ = now; beepMs_ = ms; }
 
   // ---- 每 5 ms 呼叫一次
@@ -63,7 +66,9 @@ class Glove {
   BattStage battStage() const { return batt_; }
   uint8_t battPct() const { return battPct_; }
   uint16_t battMv() const { return battMv_; }
-  uint8_t dutyCap() const;
+  uint8_t dutyCap() const { return dutyFor(MOTOR_MAX_MV); }
+  // 電量用完又沒有接 USB，而且「即將關機」已經播完：不再有任何震動與聲音，燈和螢幕要看得出來
+  bool muted() const { return empty() && !arb_.pending(N_SHUTDOWN); }
   uint8_t streams() const { return streams_; }
   const Nav& nav() const { return nav_; }
   const Temp& temp() const { return temp_; }
@@ -71,7 +76,6 @@ class Glove {
   bool xiaoAlive() const { return xiaoSeen_ && now_ - xiaoAt_ <= XIAO_MAX_AGE_MS; }
   const XiaoInfo& xiao() const { return xiao_; }
   uint16_t crcErrors() const { return parser_.crcErrors(); }
-  uint16_t seqLost() const { return seqLost_; }
   bool thermalWanted() const { return batt_ < BATT_STAGE2; }        // 低電量階段二起關閉熱像
   bool paramsToSave(uint32_t now);                                  // 該寫入 NVS 時回傳 true 一次
 
@@ -87,15 +91,22 @@ class Glove {
   void event(uint8_t id, uint8_t a = 0, uint8_t b = 0, uint8_t c = 0, int16_t v1 = 0, uint16_t v2 = 0, uint32_t v3 = 0);
   void setLife(Lifecycle l);
   void setTestMode(bool on);
-  Output think();                                                   // tick() 裡決定馬達輸出的部分
+  Output think();                                                   // tick() 裡決定馬達輸出的部分：測試或一般回饋
+  uint8_t feedback(uint32_t now);                                   // 一般回饋與警示，回傳要動的馬達
+  bool empty() const { return batt_ == BATT_SHUTDOWN && !(power_ & PWR_USB_PRESENT); }
+  uint8_t dutyFor(uint32_t mv) const;                               // 馬達的平均電壓要到 mv 時的輸出強度
+  uint8_t settingDuty() const;                                      // 使用者選的震動強度
+  bool tofOk() const { return !(errors_ & ERR_TOF); }
+  bool thermalOk() const { return thermalWanted() && !(errors_ & ERR_THERMAL); }
   void startBench(const TestRequest& r);
   void endBench(uint8_t verdict, const char* text);
   void updateLink();
+  uint32_t age(uint32_t& at) const;
   void updateLife();
   void updateAlerts();
   void setAlert(AlertKind k, bool on, bool measured, int16_t temp);
-  uint8_t testMotors() const;
-  uint16_t navMm() const { return nav_.mm == DIST_NONE ? 0 : nav_.mm; }
+  uint8_t testMotors();
+  static uint16_t eventMm(uint16_t mm) { return mm == DIST_NONE ? 0 : mm; }
 
   SendFn send_;
   void* ctx_;
@@ -109,8 +120,8 @@ class Glove {
   Nav nav_;
   Temp temp_;
   HazardVote hazard_;
-  uint32_t tofAt_ = 0, thermalAt_ = 0, readyAt_ = 0;
-  bool near_ = false, marked_ = false;
+  uint32_t tofAt_ = 0, thermalAt_ = 0, readyAt_ = 0, thermalOffAt_ = 0 - THERMAL_START_MS;
+  bool near_ = false, anyNear_ = false, marked_ = false;            // 警戒距離內有東西；anyNear_ 連桌面也算，只給尖銳物用
   bool thermalHalf_ = false;
 
   uint8_t features_ = FEAT_ALL;
@@ -118,10 +129,11 @@ class Glove {
   uint32_t alertAt_[ALERT_KINDS] = {};
   Lifecycle life_ = LC_INIT;
   uint32_t errors_ = 0;
-  uint32_t faultSince_ = 0;
-  bool faultShown_ = false;
+  uint32_t faultSince_[2] = {};                // ToF、熱像
+  uint8_t faultShown_ = 0;                     // 已經告知異常的感測器（ERR_TOF、ERR_THERMAL）
   uint32_t modeAt_ = 0;                        // 最近一次改功能開關的時間
-  bool owed_ = false;                          // 警示因為資料中斷而停掉，還欠使用者一個交代
+  bool owed_ = false;                          // 說過異常、或警示因為感測器壞掉而停止：恢復時還欠使用者一個「解除」
+  bool lost_ = false;                          // 這一波警示裡，有一項是因為感測器壞掉而停止的，不知道危險還在不在
 
   uint8_t rx_[MAX_PAYLOAD_TO_SENSOR + 8];
   PacketParser parser_{rx_, MAX_PAYLOAD_TO_SENSOR};
@@ -141,7 +153,6 @@ class Glove {
   uint8_t battPct_ = 255;
   uint16_t battMv_ = 0;
   uint8_t power_ = PWR_XIAO_POWERED;
-  bool down_ = false;                          // 「即將關機」已播完
   uint32_t dirtyAt_ = 0;
 
   Bench bench_;
@@ -151,7 +162,7 @@ class Glove {
   Ring<TestRequest, 8> requests_;
   Ring<TestReport, 12> reports_;
 
-  struct { uint8_t pattern = PAT_NONE, duty[6] = {}; uint16_t unit = 150, dur = 0; uint32_t t0 = 0; } test_;
+  struct { uint8_t pattern = PAT_NONE, mask = 0, duty[6] = {}; uint16_t unit = 150, dur = 0; uint32_t t0 = 0; } test_;
 };
 
 }  // namespace ts

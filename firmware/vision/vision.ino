@@ -8,7 +8,7 @@
  *   src/hal   相機、Wi-Fi、WebSocket
  *   src/config.h  腳位、熱點預設值、相機方向
  *
- * 用 USB 供電或燒錄前，先拔掉 JP2（8 芯線第 2 芯的 3V3）。
+ * 用 USB 供電或燒錄前，先拔掉 JP2（麵包板版是 8 芯線第 2、3 芯共用的插頭）。接著 USB 時這個插頭帶 3.3 V，要包好。
  */
 #include <esp_task_wdt.h>
 #include <stdarg.h>
@@ -67,7 +67,7 @@ static void linkTask(void*) {
     crcErrors = relay.crcErrors();
     seqLost = relay.seqLost();
 
-    // 麵包板版的 DevKit 不能切斷 XIAO 電源，所以低電量時由 XIAO 自己關相機與 Wi-Fi；恢復後重新開機
+    // DevKit 還不會切斷 XIAO 的電源（PROTOCOL.md 第 10.4 節），所以低電量時由 XIAO 自己關相機與 Wi-Fi；恢復後重新開機
     bool low = sensorAlive && relay.battStage() >= ts::BATT_STAGE1;
     bool normal = sensorAlive && relay.battStage() == ts::BATT_NORMAL;
     if (!low) lowAt = now;
@@ -84,7 +84,7 @@ static void linkTask(void*) {
 // 從手機測的時候，DevKit 會用心跳裡的旗標回報相機與連線，不經過這裡。
 static void selfTest() {
   for (uint32_t t0 = millis(); !shared.camOk && millis() - t0 < 4000;) delay(50);   // 剛開機時相機還在啟動，先等一下，免得誤報
-  if (shared.camOk) outf("@R cam PASS 相機正常，最近一張 %lu kB，壞的 %lu 張", (unsigned long)(shared.jpegBytes / 1024), (unsigned long)shared.framesBad);
+  if (shared.camOk) outf("@R cam PASS 相機正常，最近一張 %lu kB", (unsigned long)(shared.jpegBytes / 1024));
   else outf("@R cam FAIL 相機沒有影像：檢查相機排線與擴充板是否壓緊");
   netTest();
   if (sensorAlive) outf("@R uart PASS DevKit 有回應，CRC 錯誤 %u，掉包 %u", (unsigned)crcErrors, (unsigned)seqLost);
@@ -105,10 +105,9 @@ static void command(String line) {
     ts::CamConfig c = unpackCam(shared.camNow);
     outf("# %s", netStatus().c_str());
     outf("# 手機：控制%s，影像%s，訊號 %d dBm", shared.phoneCtrl ? "已連" : "未連", shared.phoneVideo ? "已連" : "未連", (int)shared.rssi);
-    outf("# 相機：%s，解析度 %u，品質 %u，目標 %u fps，實際送出 %u fps，上一幀 %lu kB；送出 %lu、塞車丟掉 %lu、壞的 %lu",
+    outf("# 相機：%s，解析度 %u，品質 %u，目標 %u fps，實際送出 %u fps，上一幀 %lu kB；送出 %lu、塞車丟掉 %lu",
          shared.camOk ? "正常" : "沒有影像", c.resolution, c.quality, c.fps, (unsigned)shared.fps,
-         (unsigned long)(shared.jpegBytes / 1024), (unsigned long)shared.framesSent, (unsigned long)shared.framesSkipped,
-         (unsigned long)shared.framesBad);
+         (unsigned long)(shared.jpegBytes / 1024), (unsigned long)shared.framesSent, (unsigned long)shared.framesSkipped);
     outf("# DevKit：%s，CRC 錯誤 %u，掉包 %u；控制訊息丟掉 %lu", sensorAlive ? "有回應" : "沒有回應", (unsigned)crcErrors,
          (unsigned)seqLost, (unsigned long)shared.ctrlDropped);
     outf("# 開機 %lu 秒，剩餘記憶體 %lu kB", (unsigned long)(millis() / 1000), (unsigned long)(ESP.getFreeHeap() / 1024));

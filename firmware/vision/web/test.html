@@ -65,7 +65,7 @@
     <div class="hand" id="hand"></div>
     <label class="mute" for="duty">強度 <b id="dutyNow">255</b>（實際上限依電量調整）</label>
     <input type="range" id="duty" min="40" max="255" value="255">
-    <div class="bar"><button data-run="17">依序震 1 到 6</button><button id="allMotors">六顆一起</button></div>
+    <div class="bar"><button id="sequence">依序震</button><button id="allMotors">四顆一起</button></div>
     <p id="motorInfo" class="mute" role="status"></p>
     <div data-items="17"></div>
     <h2>最小啟動強度</h2>
@@ -197,9 +197,10 @@ function connect() {
   };
 }
 function close(tell = true) { const s = ws; ws = null; if (s) { s.onclose = null; s.close(); } if (tell) ended(); }
+function stopRunning(why) { for (const id in results) if (results[id].verdict === RUNNING) setResult(id, STOPPED, why); }
 function ended() {
   $("state").textContent = "";
-  for (const id in results) if (results[id].verdict === RUNNING) setResult(id, STOPPED, "連線中斷");
+  stopRunning("連線中斷");
   motor(0, 0); wires(null); endRamp();
 }
 function send(type, bytes) {
@@ -212,8 +213,8 @@ function send(type, bytes) {
   return "";
 }
 setInterval(() => {
-  if (ws && ws.readyState === 1 && Date.now() - heardAt > 4000) { const s = ws; close(); s.close(); connect(); }
-  else if (ws && ws.readyState === 0 && Date.now() - heardAt > 8000) { close(); connect(); }
+  const quiet = Date.now() - heardAt;
+  if (ws && (ws.readyState === 1 && quiet > 4000 || ws.readyState === 0 && quiet > 8000)) { close(); connect(); }
 }, 1000);
 
 function receive(v) {
@@ -264,22 +265,24 @@ function onResult(item, verdict, value, text) {
 }
 
 // ---------------------------------------------------------------- 馬達
-for (const [n, where] of [[4, "指尖・拇指"], [5, "指尖・中"], [6, "指尖・小指"], [1, "手腕・拇指"], [2, "手腕・中"], [3, "手腕・小指"]]) {
+for (const [n, where, column] of [[5, "前・指尖", 2], [4, "左・拇指", 1], [6, "右・小指", 3], [2, "後・手腕", 2]]) {   // 編號和接頭 ERM 相同，照在手上的位置排
   const b = button(String(n), () => run(16, n, +$("duty").value, 500));
   b.dataset.n = n;
+  b.style.gridColumn = column;
   b.append(make("small", where));
   $("hand").append(b);
+  $("rampN").append(new Option(`模組 ${n}（${where}）`, n));
 }
-for (let n = 1; n <= 6; n++) $("rampN").append(new Option("模組 " + n, n));
 let ramp = null;
 function motor(n, duty) {
   for (const b of $("hand").children) b.classList.toggle("buzz", duty > 0 && (n === 0 || +b.dataset.n === n));
-  if (duty) $("motorInfo").textContent = `${n ? "模組 " + n : "六顆一起"}，實際強度 ${duty}`;
+  if (duty) $("motorInfo").textContent = `${n ? "模組 " + n : "四顆一起"}，實際強度 ${duty}`;
   if (ramp && duty && n === ramp.n) ramp.duty = duty;
 }
 function endRamp(text) { ramp = null; $("hit").disabled = true; if (text) $("motorInfo").textContent = text; }
 function showRamp() { $("rampOut").textContent = Object.entries(results.ramp || {}).map(([n, d]) => `模組 ${n}：${d}`).join("、"); }
 $("duty").oninput = () => { $("dutyNow").textContent = $("duty").value; };
+$("sequence").onclick = () => run(17, 0, +$("duty").value);
 $("allMotors").onclick = () => run(16, 0, +$("duty").value, 500);
 $("ramp").onclick = () => { const n = +$("rampN").value; if (run(18, n)) { ramp = { n, duty: 0 }; $("hit").disabled = false; } };
 $("hit").onclick = () => {
@@ -295,7 +298,6 @@ function wires(value) {
     $(id).textContent = value === null ? name : `${name} ${LINE[s] || "?"}`;
     $(id).className = value === null ? "" : s === 1 ? "good" : "broken";
   });
-  if (value !== null) clearTimeout(timers[32]);
 }
 $("watch").onclick = () => { if (run(32, 0, 0, 60000)) { clearTimeout(timers[32]); timers[32] = setTimeout(() => setResult(32, FAIL, "手套沒有回應，請再按一次"), 15000); } };
 
@@ -369,8 +371,7 @@ setInterval(() => {
 all("[data-run]").forEach(b => b.onclick = () => run(+b.dataset.run, +(b.dataset.arg || 0)));
 $("stop").onclick = () => {
   $("fake").value = "";
-  run(0); endRamp();
-  for (const id in results) if (results[id].verdict === RUNNING) setResult(id, STOPPED, "");
+  run(0); endRamp(); stopRunning("");
 };
 $("clear").onclick = () => { results = {}; save(); Object.keys(views).forEach(show); showRamp(); $("copied").hidden = true; };
 $("copy").onclick = () => {
@@ -386,6 +387,7 @@ $("copy").onclick = () => {
 };
 $("go").onclick = connect;
 $("host").onkeydown = e => { if (e.key === "Enter") connect(); };
+ended();                                            // 重新整理前還沒做完的測試，不會再有結果
 if (host()) connect(); else say("輸入手套的位址，再按連線", true);
 </script>
 </body>

@@ -1,6 +1,6 @@
 # 影像端韌體（感測頭 XIAO ESP32S3 Sense）
 
-開 Wi-Fi，把相機影像送給手機（WebSocket 82），並在手機（WebSocket 81）與 DevKit（UART）之間轉送封包。不辨識、不判斷。協定見 `protocol/PROTOCOL.md`。還沒有手機時，用 `tools/pc_vision` 的電腦程式代替。
+開 Wi-Fi，把相機影像送給手機（WebSocket 82），並在手機（WebSocket 81）與 DevKit（UART）之間轉送封包。不辨識、不判斷。協定見 `protocol/PROTOCOL.md`。手邊沒有手機時，用 `tools/pc_vision` 的電腦程式代替。
 
 | 位置 | 內容 |
 | --- | --- |
@@ -16,7 +16,7 @@
 test\run.cmd
 ```
 
-最後一項把這裡的轉送核心和手套的判斷核心接在一起，走完「手機 → XIAO → 手套警示」。
+其中兩項把這裡的轉送核心和手套的判斷核心接在一起：「手機 → XIAO → 手套警示」，以及從手機測試馬達並讀回結果。
 
 ## 手機測試頁
 
@@ -28,9 +28,11 @@ test\run.cmd
 
 ## 編譯與燒錄
 
-開發板選項：XIAO_ESP32S3、PSRAM = OPI PSRAM。函式庫：WebSockets（Markus Sattler）。
+開發板選項：XIAO_ESP32S3、PSRAM = OPI PSRAM。函式庫：WebSockets（Markus Sattler）**2.7.2**。`net.cpp` 的 `OneClientServer` 用到它的內部成員，換版本前要先確認能編譯、斷線重連正常。
 
-接 USB 之前先拔掉 JP2（8 芯線第 2 芯的 3V3）。
+接 USB 之前先拔掉 JP2（麵包板版是 8 芯線第 2、3 芯共用的插頭）。接著 USB 時這個插頭帶 3.3 V，要包好，不能碰到別的金屬；拔掉 USB 之後再接回去。
+
+XIAO 要接上 2.4 GHz 天線。沒有天線時訊號很弱，放在旁邊也會斷線。
 
 ## 第一次使用先改熱點密碼
 
@@ -44,8 +46,8 @@ test\run.cmd
 | 指令 | 作用 |
 | --- | --- |
 | `all` | 檢查相機、Wi-Fi、和 DevKit 的連線，結果是 `@R 項目 PASS\|FAIL\|INFO 說明` |
-| `stream on`、`stream off` | 影像改從 USB 送出，給電腦的測試面板用（不在這個倉庫） |
-| `status` | 位址、手機與 DevKit 是否連上、相機幀率、壞幀與掉包數 |
+| `stream on`、`stream off` | 影像也從 USB 送出，給電腦的測試面板用（不在這個倉庫） |
+| `status` | 位址、手機與 DevKit 是否連上、相機幀率與掉包數 |
 | `ssid 名稱`、`pw 密碼`，再 `mode sta` | 連到現有的 Wi-Fi。電腦不用換網路，適合開發 |
 | `mode ap` | 回到自己開熱點（預設）：`TouchSense-XXXX`，位址 `192.168.4.1` |
 | `appw 密碼` | 改熱點密碼（8 到 63 個字），重新開機後生效 |
@@ -54,10 +56,9 @@ test\run.cmd
 
 ## 低電量
 
-麵包板版的 DevKit 不能切斷 XIAO 的電源。DevKit 回報電量階段一以上超過 2 秒時，XIAO 自己關掉相機與 Wi-Fi，只留心跳；電量恢復 5 秒後重新開機。
+DevKit 還不會切斷 XIAO 的電源（麵包板版也沒有接那條線）。DevKit 回報電量階段一以上超過 2 秒時，XIAO 自己關掉相機與 Wi-Fi，只留心跳；電量恢復 5 秒後重新開機。
 
 ## 還沒確認的事
 
 - 熱點頻道（固定在 6）在人多的地方夠不夠穩。
-- 相機方向（`config.h` 的 `CAM_VFLIP`、`CAM_HMIRROR`）：2026-12-23 用裝好的手套實拍文字確認要上下翻；改過之後還沒燒錄看過。
 - 近距離（15 cm 以內）的影像清不清楚、連續送影像時 XIAO 的溫度。

@@ -9,6 +9,8 @@ enum ParamId : uint8_t {
   P_BUZZER, PARAM_SAVED = P_BUZZER, P_TEST_MODE = 0x40, PARAM_ALL = 0xFF,
 };
 
+constexpr int32_t STRENGTH_MIN = 64, STRENGTH_MAX = 255;   // 震動強度（P_MOTOR_MAX）最弱與最強的設定值
+
 class Params {
  public:
   Params();

@@ -6,12 +6,14 @@
 #include <esp_http_server.h>
 #include <esp_mac.h>
 #include <esp_wifi.h>
+#include <esp_wifi_ap_get_sta_list.h>
 #include <lwip/sockets.h>
 #include <mbedtls/base64.h>
 #include "hal.h"
 #include "page.h"
 
-// 同一時間只服務一個用戶端，新的取代舊的。送出不用函式庫的 sendBIN：它在對方不收時最多會卡住 10 秒。
+// 同一時間只服務一個用戶端，新的取代舊的。送出和斷線都不用函式庫的 sendBIN、disconnect：
+// 對方不收的時候，它們會等緩衝區空出來，最多卡住 10 秒。
 class OneClientServer : public WebSocketsServer {
  public:
   typedef void (*OnMessage)(const uint8_t* data, size_t len);
@@ -21,7 +23,11 @@ class OneClientServer : public WebSocketsServer {
         int old = current_;
         current_ = num;
         okAt_ = millis();
-        if (old >= 0 && old != num) disconnect((uint8_t)old);
+        if (old >= 0 && old != num) {
+          static const uint8_t BYE[] = {0x88, 2, 1000 >> 8, 1000 & 0xFF};   // 關閉碼 1000 = 被取代，測試頁收到就不自動重連
+          send(_clients[old].tcp->fd(), BYE, sizeof(BYE), MSG_DONTWAIT);
+          clientDisconnect(&_clients[old]);
+        }
       } else if (type == WStype_DISCONNECTED) {
         if (num == current_) current_ = -1;
       } else if (type == WStype_BIN && num == current_ && cb_) {
@@ -30,14 +36,26 @@ class OneClientServer : public WebSocketsServer {
     });
   }
   bool hasClient() const { return current_ >= 0; }
-  void drop() { if (current_ >= 0) disconnect((uint8_t)current_); }
+  IPAddress ip() { return remoteIP((uint8_t)current_); }
+  void drop() { if (current_ >= 0) clientDisconnect(&_clients[current_]); }
 
-  // data 是已經含外框的完整資料。緩衝區滿了就整則丟掉；送到一半卡住超過 stallMs，
-  // 或連續 3 秒都送不出去，就斷線讓對方重連。
-  bool sendRaw(const uint8_t* data, size_t len, uint32_t stallMs) {
+  // 每秒一次。只連上、一直沒送握手的連線也要關：函式庫不會清掉它，5 個位置佔滿後就再也連不上
+  void tidy(bool linkDown) {
+    if (linkDown) drop();
+    for (WSclient_t& c : _clients)
+      if (c.status == WSC_HEADER && millis() - c.lastPing > 5000) clientDisconnect(&c);   // lastPing：連上的時間；手機自己也只等 5 秒
+  }
+
+  // 送一則二進位訊息。payload 前面要留 WEBSOCKETS_MAX_HEADER_SIZE bytes 給外框。緩衝區滿了就整則丟掉；
+  // 送到一半卡住超過 STALL_MS，或連續 3 秒都送不出去，就斷線讓對方重連。
+  bool sendBinary(uint8_t* payload, size_t len) {
     if (current_ < 0 || !_clients[current_].tcp) return false;
     int fd = _clients[current_].tcp->fd();
     if (fd < 0) return false;
+    uint8_t head[WEBSOCKETS_MAX_HEADER_SIZE];
+    const size_t h = createHeader(head, WSop_binary, len, false, nullptr, true);
+    const uint8_t* data = (const uint8_t*)memcpy(payload - h, head, h);
+    len += h;
     size_t done = 0;
     uint32_t at = millis();
     while (done < len) {
@@ -52,13 +70,14 @@ class OneClientServer : public WebSocketsServer {
         if (millis() - okAt_ > 3000) drop();
         return false;
       }
-      if (millis() - at > stallMs) { drop(); return false; }
+      if (millis() - at > STALL_MS) { drop(); return false; }
       delay(1);
     }
     return true;
   }
 
  private:
+  static const uint32_t STALL_MS = 1500;           // 手機 2 秒沒收到資料才會放棄，斷得比它早就好
   OnMessage cb_;
   int current_ = -1;
   uint32_t okAt_ = 0;
@@ -101,31 +120,32 @@ static void onCtrl(const uint8_t* data, size_t len) {
 }
 static OneClientServer ctrl(81, onCtrl);
 
-static int8_t phoneRssi() {
-  if (!apMode) return shared.phoneCtrl ? (int8_t)WiFi.RSSI() : 0;
+static int8_t phoneRssi() {                        // 熱點可能連著兩台，要找有控制連線的那一台
+  if (!ctrl.hasClient()) return 0;
+  if (!apMode) return (int8_t)WiFi.RSSI();
   wifi_sta_list_t list;
+  wifi_sta_mac_ip_list_t ips;
   if (esp_wifi_ap_get_sta_list(&list) != ESP_OK || list.num == 0) return 0;
-  return list.sta[0].rssi;
+  if (esp_wifi_ap_get_sta_list_with_ip(&list, &ips) == ESP_OK)
+    for (int i = 0; i < ips.num; i++)
+      if (ips.sta[i].ip.addr == (uint32_t)ctrl.ip()) return list.sta[i].rssi;
+  return list.sta[0].rssi;                         // 手機自己設固定 IP 時查不到位址
 }
 
 static void ctrlTask(void*) {
-  static uint8_t buf[4 + ts::WS_FRAME_HEAD + ts::MAX_PAYLOAD];
+  static uint8_t buf[WEBSOCKETS_MAX_HEADER_SIZE + ts::WS_FRAME_HEAD + ts::MAX_PAYLOAD];
+  uint8_t* const msg = buf + WEBSOCKETS_MAX_HEADER_SIZE;
   uint32_t rssiAt = 0;
   ctrl.begin();
   for (;;) {
     ctrl.loop();
     shared.phoneCtrl = ctrl.hasClient();
-    for (size_t n; (n = xMessageBufferReceive(toPhoneQueue, buf + 4, sizeof(buf) - 4, 0)) > 0;) {
-      if (!ctrl.hasClient()) continue;
-      uint8_t head[10];
-      size_t h = ts::wsBinaryHeader(head, n);      // 這裡最長 1540 bytes，外框是 2 或 4 bytes
-      memcpy(buf + 4 - h, head, h);
-      if (!ctrl.sendRaw(buf + 4 - h, n + h, 200)) shared.ctrlDropped++;
-    }
+    for (size_t n; (n = xMessageBufferReceive(toPhoneQueue, msg, sizeof(buf) - WEBSOCKETS_MAX_HEADER_SIZE, 0)) > 0;)
+      if (ctrl.hasClient() && !ctrl.sendBinary(msg, n)) shared.ctrlDropped++;
     if (millis() - rssiAt >= 1000) {
       rssiAt = millis();
       shared.rssi = phoneRssi();
-      if (linkDown()) ctrl.drop();
+      ctrl.tidy(linkDown());
     }
     if (shared.saving && shared.videoStopped) {
       ctrl.drop();
@@ -134,6 +154,7 @@ static void ctrlTask(void*) {
       shared.phoneCtrl = false;
       shared.rssi = 0;
       WiFi.mode(WIFI_OFF);
+      setCpuFrequencyMhz(80);                      // 只剩心跳，省電；UART 用 XTAL 時鐘，鮑率不受影響
       vTaskDelete(nullptr);                        // 電量恢復時整塊板子重開，見 vision.ino
     }
     delay(2);
@@ -156,12 +177,14 @@ static void usbFrame(const uint8_t* jpeg, size_t len) {   // 一行一張，測�
 }
 
 static void videoTask(void*) {
-  constexpr size_t HEAD = 10 + ts::WS_VIDEO_HEAD, CAP = 250 * 1024;
-  uint8_t* buf = (uint8_t*)ps_malloc(HEAD + CAP);
+  constexpr size_t CAP = 250 * 1024;
+  uint8_t* const buf = (uint8_t*)ps_malloc(WEBSOCKETS_MAX_HEADER_SIZE + ts::WS_VIDEO_HEAD + CAP);
+  uint8_t* const msg = buf + WEBSOCKETS_MAX_HEADER_SIZE;
+  uint8_t* const jpeg = msg + ts::WS_VIDEO_HEAD;
   uint16_t frameId = 0;
   bool cam = false;
   int misses = 0, discard = 0;
-  uint32_t triedAt = 0, grabAt = 0, goodAt = 0, secondAt = 0, sentThisSecond = 0;
+  uint32_t triedAt = 0, grabAt = 0, secondAt = 0, sentThisSecond = 0;
   video.begin();
   for (;;) {
     uint32_t now = millis();
@@ -171,10 +194,8 @@ static void videoTask(void*) {
       shared.fps = (uint8_t)min<uint32_t>(sentThisSecond * 1000 / (now - secondAt), 255);
       sentThisSecond = 0;
       secondAt = now;
-      if (linkDown()) video.drop();
+      video.tidy(linkDown());
     }
-    shared.camOk = cam && goodAt && now - goodAt <= 1000;
-
     if (shared.saving) {
       video.drop();
       video.close();
@@ -207,30 +228,26 @@ static void videoTask(void*) {
     grabAt = now - grabAt < 2 * period ? grabAt + period : now;
 
     camera_fb_t* f = esp_camera_fb_get();
-    if (!f) {
+    shared.camOk = f != nullptr;                   // 取像當下就判斷：之後送得慢，不能算成相機壞掉
+    if (!f) {                                      // 4 秒都沒有影像
       if (++misses >= 3) { cameraEnd(); cam = false; }
       continue;
     }
     misses = 0;
     frameId++;
-    size_t len = ts::jpegLength(f->buf, f->len);
+    const size_t len = f->len;                     // 驅動程式只交出頭尾完整的 JPEG
     uint32_t capture = (uint32_t)(f->timestamp.tv_sec * 1000ULL + f->timestamp.tv_usec / 1000);   // 和 millis() 同一個時鐘
-    bool ok = len > 0 && len <= CAP;
-    if (ok) memcpy(buf + HEAD, f->buf, len);
+    if (len <= CAP) memcpy(jpeg, f->buf, len);
     esp_camera_fb_return(f);                       // 先還給相機，傳送慢的時候才不會拖住它
-    if (!ok) { shared.framesBad++; continue; }
-    goodAt = millis();
+    if (len > CAP) continue;
     shared.jpegBytes = len;
     if (discard > 0) { discard--; continue; }
-    if (shared.usbVideo) usbFrame(buf + HEAD, len);
+    if (shared.usbVideo) usbFrame(jpeg, len);
     if (!video.hasClient()) continue;
 
-    uint8_t head[10];
-    size_t h = ts::wsBinaryHeader(head, len + ts::WS_VIDEO_HEAD);
-    memcpy(buf + 10 - h, head, h);
-    ts::put16(buf + 10, frameId);
-    ts::put32(buf + 12, capture);
-    if (video.sendRaw(buf + 10 - h, h + ts::WS_VIDEO_HEAD + len, 1500)) { shared.framesSent++; sentThisSecond++; }
+    ts::put16(msg, frameId);
+    ts::put32(msg + 2, capture);
+    if (video.sendBinary(msg, ts::WS_VIDEO_HEAD + len)) { shared.framesSent++; sentThisSecond++; }
     else shared.framesSkipped++;
   }
 }

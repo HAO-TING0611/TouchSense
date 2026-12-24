@@ -76,20 +76,4 @@ void Relay::heartbeat(uint32_t now) {
   io_.toPhone(out + 2, n - 4);                   // 去掉 SOF 與 CRC
 }
 
-size_t wsBinaryHeader(uint8_t out[10], size_t len) {
-  out[0] = 0x82;
-  if (len < 126) { out[1] = (uint8_t)len; return 2; }
-  int bytes = len < 65536 ? 2 : 8;
-  out[1] = bytes == 2 ? 126 : 127;
-  for (int i = 0; i < bytes; i++) out[2 + i] = (uint8_t)((uint64_t)len >> (8 * (bytes - 1 - i)));
-  return 2 + bytes;
-}
-
-size_t jpegLength(const uint8_t* d, size_t len) {
-  if (len < 4 || d[0] != 0xFF || d[1] != 0xD8) return 0;
-  for (size_t i = len - 2; i >= 2; i--)
-    if (d[i] == 0xFF && d[i + 1] == 0xD9) return i + 2;
-  return 0;
-}
-
 }  // namespace ts

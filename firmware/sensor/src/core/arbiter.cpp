@@ -34,14 +34,18 @@ Phrase Arbiter::pick(uint32_t now, const ArbiterIn& in) const {
   }
 }
 
+void Arbiter::drop() {
+  lastKey_ = keyOf(cur_);
+  cur_ = Phrase();
+}
+
 void Arbiter::finish(uint32_t now) {
   if (cur_.prio == 0) {
     if (faultPlayed_ < FAULT_REPEAT) faultPlayed_++;
     faultAt_ = now;
   }
-  if (cur_.prio == 2) pending_ &= (uint8_t)~(1 << curNotice_);   // 播完才算告知過；被搶占的會重播
-  lastKey_ = keyOf(cur_);
-  cur_ = Phrase();
+  if (cur_.prio == 2 && !again_) pending_ &= (uint8_t)~(1 << cur_.detail);   // 播完才算告知過；被搶占的會重播
+  drop();
 }
 
 void Arbiter::stopAlerts(uint8_t alerts) {
@@ -49,21 +53,18 @@ void Arbiter::stopAlerts(uint8_t alerts) {
 }
 
 uint8_t Arbiter::tick(uint32_t now, const ArbiterIn& in) {
-  if (in.fault != fault_) {
-    fault_ = in.fault;
-    faultPlayed_ = 0;
-  }
+  if ((in.fault & ~fault_) || !in.fault) faultPlayed_ = 0;       // 又壞了一顆也要重新告知
+  fault_ = in.fault;
   if (in.mute) {
-    if (cur_.n) { lastKey_ = keyOf(cur_); cur_ = Phrase(); }
+    if (cur_.n) drop();
     return 0;
   }
   if (cur_.n && (now - t0_ >= cur_.length() || (cut_ && now - t0_ >= MIN_SHOW_MS))) finish(now);
-  if (cur_.n && topPrio(now, in) < cur_.prio) {                  // 被更高優先的事件搶占
-    lastKey_ = keyOf(cur_);
-    cur_ = Phrase();
-  }
+  // 又多了一種危險：不等目前這一種最後的長停頓走完
+  if (cur_.prio == 1 && (in.alerts & ~known_) && now - lastOn_ >= SILENCE_MS && now - t0_ + cur_.step[cur_.n - 1].offMs >= cur_.length()) finish(now);
+  if (cur_.n && topPrio(now, in) < cur_.prio) drop();            // 被更高優先的事件搶占
   // 常態回饋的間隔變短了（例如物體突然靠近）：不等原本的長間隔走完
-  if (cur_.prio == 3 && in.background.n && cur_.step[0].offMs > in.background.step[0].offMs && now != t0_ &&
+  if (cur_.prio == 3 && in.background.n && cur_.step[0].offMs > in.background.step[0].offMs &&
       now - lastOn_ >= in.background.step[0].offMs && now - t0_ >= cur_.step[0].onMs)
     finish(now);
   if (!cur_.n) {
@@ -72,10 +73,10 @@ uint8_t Arbiter::tick(uint32_t now, const ArbiterIn& in) {
     if (everOn_ && keyOf(next) != lastKey_ && now - lastOn_ < SILENCE_MS) return 0;   // 換樣式先靜默 100 ms
     cur_ = next;
     t0_ = now;
-    cut_ = false;
+    cut_ = again_ = false;
+    known_ = in.alerts;
     count_++;
     if (cur_.prio == 1) lastAlert_ = cur_.detail;
-    if (cur_.prio == 2) curNotice_ = (Notice)cur_.detail;
   }
   uint32_t t = now - t0_;
   for (int i = 0; i < cur_.n; i++) {

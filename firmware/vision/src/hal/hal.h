@@ -13,9 +13,9 @@ struct Shared {
   std::atomic<uint8_t> fps{0};
   std::atomic<int8_t> rssi{0};
   std::atomic<uint32_t> camWanted{0}, camNow{0};   // CamConfig 打包成一個數字，見 packCam
-  std::atomic<uint32_t> framesSent{0}, framesBad{0}, framesSkipped{0}, jpegBytes{0}, ctrlDropped{0};
+  std::atomic<uint32_t> framesSent{0}, framesSkipped{0}, jpegBytes{0}, ctrlDropped{0};
   std::atomic<bool> saving{false}, videoStopped{false};   // 低電量：關相機與 Wi-Fi
-  std::atomic<bool> usbVideo{false};               // 影像改從 USB 送出，Wi-Fi 不通時也看得到相機
+  std::atomic<bool> usbVideo{false};               // 影像也從 USB 送出，Wi-Fi 不通時也看得到相機
 };
 extern Shared shared;
 

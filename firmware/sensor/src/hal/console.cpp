@@ -60,7 +60,7 @@ void announceTick() {
     GloveGuard g;
     e = glove.errors();
     cur = glove.arbiter().current();
-    mm = glove.nav().mm;
+    mm = cur.pattern == PAT_DANGER && cur.detail == ALERT_SHARP ? glove.nav().anyMm : glove.nav().mm;
     hot = glove.temp().hot / 100.0f;
   }
   uint16_t key = cur.prio <= 2 ? (uint16_t)(cur.pattern << 8 | cur.detail) : 0;   // 常態回饋太頻繁，不印
@@ -145,10 +145,8 @@ static void printStatus() {
   if (pct == 255) outf("# 電量：未知，馬達上限 %u/255", cap);
   else outf("# 電量：%u%%、%.2f V，馬達上限 %u/255", pct, mv / 1000.0f, cap);
   outf("# 正在播：%s", patternName(cur));
-  if (e & (ERR_TOF | ERR_THERMAL)) {
-    static const char* line[] = {"低（感測頭沒電、短路到地，或感測器卡住）", "正常", "碰到 3V3", "線沒接通"};
-    outf("# 感測器線路（最近一次量）：SDA(GPIO %u) %s、SCL(GPIO %u) %s", SDA0_PIN, line[lineSda], SCL0_PIN, line[lineScl]);
-  }
+  if (e & (ERR_TOF | ERR_THERMAL))
+    outf("# 感測器線路（最近一次量）：SDA(GPIO %u) %s、SCL(GPIO %u) %s", SDA0_PIN, LINE_TEXT[lineSda], SCL0_PIN, LINE_TEXT[lineScl]);
 }
 
 // @S 給自動測試用：開機秒數、兩顆感測器的 幀數 錯誤數 初始化次數 最長間隔、控制迴圈最慢、丟棄封包、剩餘記憶體
@@ -174,7 +172,7 @@ static void printHelp() {
   outLine("# sim <off|clear|sharp> 假裝手機：未連線 | 已連線沒看到東西 | 一直看到刀片");
   outLine("# dist on/off、therm on/off 送出原始畫面（測試面板可看）");
   outLine("# 硬體測試：all 全部檢查 | scan、i2c1、mlx、tof、bat、oled、uart、cam 單項 | stop 停止");
-  outLine("# m <0-6> [強度] [毫秒] 震一顆（0 = 全部） | seq 依序震 | ramp <1-6> 強度遞增 | buz [毫秒] | led r/g/b/off");
+  outLine("# m <編號> [強度] [毫秒] 震一顆（2 後、4 左、5 前、6 右、0 全部；強度沒寫或 0 = 設定的強度） | seq 依序震 | ramp <編號> 強度遞增 | buz [毫秒] | led r/g/b/off");
   outLine("# watch [秒] 線路監看：搖感測頭的線找接觸不良，期間沒有危險警示，最久 60 秒");
 }
 

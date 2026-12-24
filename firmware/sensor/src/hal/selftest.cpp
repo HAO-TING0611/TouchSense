@@ -6,8 +6,6 @@
 
 using namespace ts;
 
-static const char* const LINE_TEXT[] = {"低（沒電、短路到地或晶片卡住）", "正常", "碰到 3V3", "線沒接通"};
-
 static void report(uint8_t item, uint8_t verdict, uint16_t value, const char* fmt, ...) __attribute__((format(printf, 4, 5)));
 static void report(uint8_t item, uint8_t verdict, uint16_t value, const char* fmt, ...) {
   char b[256];                                   // 太長時由 testResult 截短，它不會切斷中文字
@@ -55,12 +53,11 @@ static bool testI2c0() {
 static bool testI2c1() {                         // I2C1 只有 loop() 在用，可以停下來量線
   Wire1.end();
   LineState sda = checkLine(SDA1_PIN), scl = checkLine(SCL1_PIN);
+  i2c1Begin();
   if (sda != LINE_PULLED_UP || scl != LINE_PULLED_UP) {
-    i2c1Begin();
     report(TI_I2C1, TV_FAIL, 0, "SDA(GPIO %u) %s、SCL(GPIO %u) %s", SDA1_PIN, LINE_TEXT[sda], SCL1_PIN, LINE_TEXT[scl]);
     return false;
   }
-  i2c1Begin();
   bool gauge = ping(Wire1, 0x36), oled = ping(Wire1, 0x3C);
   if (gauge || oled) {
     report(TI_I2C1, TV_PASS, 0, "線路正常。電量計%s、OLED %s", gauge ? "有回應" : "沒回應", oled ? "有回應" : "沒回應");
@@ -68,7 +65,6 @@ static bool testI2c1() {                         // I2C1 只有 loop() 在用，
   }
   Wire1.end();                                   // 都沒回應：試試看是不是兩條線接反
   Wire1.begin(SCL1_PIN, SDA1_PIN, 100000);
-  Wire1.setTimeOut(50);
   bool swapped = ping(Wire1, 0x36) || ping(Wire1, 0x3C);
   Wire1.end();
   i2c1Begin();
@@ -126,8 +122,9 @@ static bool testBattery() {
 static bool testOled() {
   bool ok = oledTest();
   if (ok) report(TI_OLED, TV_CHECK, 0, "已顯示測試畫面 5 秒：看外框四邊是否完整");
-  else report(TI_OLED, TV_FAIL, 0, "0x3C 沒有回應");
-  return ok;
+  else if (oledSeen) report(TI_OLED, TV_FAIL, 0, "0x3C 沒有回應");
+  else report(TI_OLED, TV_CHECK, 0, "沒有螢幕，不算異常。這隻手套如果有裝螢幕，請檢查接線");
+  return ok || !oledSeen;
 }
 
 static bool testXiao(const Counts& now) {
@@ -158,17 +155,6 @@ static bool testCamera() {
 static std::atomic<bool> watching{false}, watchStop{false};
 static uint32_t watchMs = 0;
 static bool watchFromPhone = false;
-
-static LineState peek(uint8_t pin) {
-  pinMode(pin, INPUT_PULLDOWN);
-  delayMicroseconds(150);
-  if (digitalRead(pin)) { pinMode(pin, INPUT); return stuckHigh(pin) ? LINE_STUCK_HIGH : LINE_PULLED_UP; }
-  pinMode(pin, INPUT_PULLUP);
-  delayMicroseconds(150);
-  bool open = digitalRead(pin);
-  pinMode(pin, INPUT);
-  return open ? LINE_OPEN : LINE_LOW;
-}
 
 static const char* seenText(uint8_t seen) {      // 監看期間出現過哪些異常，bit = LineState
   static const char* const T[8] = {"", "，低", "，碰 3V3", "，低、碰 3V3", "，斷線", "，低、斷線", "，碰 3V3、斷線", "，低、碰 3V3、斷線"};
@@ -214,7 +200,7 @@ static void watchTask(void*) {
     }
     bool changed = false;
     for (int i = 0; i < 2; i++) {
-      LineState s = peek(PIN[i]);
+      LineState s = checkLine(PIN[i], 150);
       if (s != LINE_PULLED_UP) {
         badMs[i] += dt;
         seen[i] |= (uint8_t)(1 << s);
@@ -252,7 +238,7 @@ static void watchTask(void*) {
 }
 
 static void startWatch(const TestRequest& r) {
-  if (watching) { report(TI_WIRES, TV_REJECTED, 0, "已經在監看"); return; }
+  if (watching || todo) { report(TI_WIRES, TV_REJECTED, 0, "%s", watching ? "已經在監看" : "檢查還沒做完，稍後再按"); return; }
   watchMs = r.ms ? constrain((uint32_t)r.ms, 5000u, 65000u) : 60000;
   watchFromPhone = r.fromPhone;
   watchStop = false;
@@ -318,6 +304,6 @@ void selftestTick(uint32_t now) {
   todo &= (uint16_t)~(1u << item);
   if (!todo && all) {
     all = false;
-    report(TI_ALL, failed ? TV_FAIL : TV_PASS, (uint16_t)failed, "檢查完成：%d 項有回應、%d 項異常", passed, failed);
+    report(TI_ALL, failed ? TV_FAIL : TV_PASS, (uint16_t)failed, "檢查完成：%d 項沒問題、%d 項異常", passed, failed);
   }
 }

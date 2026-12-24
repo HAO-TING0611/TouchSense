@@ -6,10 +6,10 @@
 
 namespace ts {
 
-// 馬達位元：手背朝上、右手，拇指側在左
+// 馬達位元：位元 i = 接頭 ERM(i+1)。右手、手背朝上：左 = 拇指側、前 = 指尖側、後 = 手腕。ERM1、ERM3 沒有接馬達
 enum : uint8_t {
-  M_WRIST_L = 0x01, M_WRIST_M = 0x02, M_WRIST_R = 0x04, M_TIP_L = 0x08, M_TIP_M = 0x10, M_TIP_R = 0x20,
-  M_WRIST = 0x07, M_ALL = 0x3F,
+  M_BACK = 0x02, M_LEFT = 0x08, M_FRONT = 0x10, M_RIGHT = 0x20,
+  M_SIDES = M_LEFT | M_RIGHT, M_ALL = M_SIDES | M_FRONT | M_BACK,   // 手套上有的全部：0x3A
 };
 
 struct Step { uint8_t motors; uint16_t onMs, offMs; };
@@ -22,7 +22,7 @@ struct Phrase {
   bool buzzer = false;
   uint8_t n = 0;
   Step step[8] = {};
-  void add(uint8_t motors, uint16_t onMs, uint16_t offMs) { if (n < 8) step[n++] = Step{motors, onMs, offMs}; }
+  void add(const Step& s) { if (n < 8) step[n++] = s; }
   uint32_t length() const { uint32_t t = 0; for (int i = 0; i < n; i++) t += (uint32_t)step[i].onMs + step[i].offMs; return t; }
 };
 
@@ -38,7 +38,7 @@ Phrase phraseTemp(const Temp& t, int32_t hotWarn);                      // 不�
 
 struct ArbiterIn {
   bool mute = false;            // INIT、TEST、關機後：完全不輸出
-  bool fault = false;           // P0
+  uint8_t fault = 0;           // P0
   uint8_t alerts = 0;           // P1：1 << AlertKind
   uint8_t battStage = 0;
   Phrase background;            // P3：phraseNav 或 phraseTemp 的結果
@@ -46,7 +46,7 @@ struct ArbiterIn {
 
 class Arbiter {
  public:
-  void notify(Notice n) { pending_ |= (uint8_t)(1 << n); }
+  void notify(Notice n) { pending_ |= (uint8_t)(1 << n); if (cur_.prio == 2 && cur_.detail == n) again_ = true; }
   void cancel(Notice n) { pending_ &= (uint8_t)~(1 << n); }
   void stopAlerts(uint8_t alerts);                 // 使用者關掉功能：正在播的那項警示滿 500 ms 就停，不播完整個循環
   bool pending(Notice n) const { return pending_ & (1 << n); }
@@ -60,19 +60,21 @@ class Arbiter {
   Phrase pick(uint32_t now, const ArbiterIn& in) const;
   uint8_t topPrio(uint32_t now, const ArbiterIn& in) const;
   bool faultDue(uint32_t now) const;
-  void finish(uint32_t now);
+  void drop();                                     // 不播了（被搶占或靜音）
+  void finish(uint32_t now);                       // 播完了
 
   Phrase cur_;
   uint32_t t0_ = 0, lastOn_ = 0, count_ = 0;
   uint16_t lastKey_ = 0;
   uint8_t pending_ = 0;
-  Notice curNotice_ = NOTICES;
   uint8_t lastAlert_ = ALERT_NONE;
-  bool fault_ = false;
+  uint8_t fault_ = 0;
   uint8_t faultPlayed_ = 0;
   uint32_t faultAt_ = 0;
   bool everOn_ = false;
+  uint8_t known_ = 0;                              // 開始播這個循環時就有的警示
   bool cut_ = false;
+  bool again_ = false;                             // 正在播的告知又發生一次：播完還要再播
 };
 
 // 多顆馬達錯開啟動：每次 tick（5 ms）最多讓一顆從停變成動，關閉則立刻

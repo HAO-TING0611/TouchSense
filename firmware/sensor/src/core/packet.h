@@ -23,7 +23,6 @@ class PacketParser {
   typedef void (*Handler)(void* ctx, const Packet& p);
   void feed(uint32_t now, const uint8_t* data, size_t n, Handler h, void* ctx);
   void tick(uint32_t now, Handler h, void* ctx);   // 處理 20 ms 沒有新位元組的假 SOF
-  void reset() { n_ = 0; }
   uint16_t crcErrors() const { return crcErrors_; }
 
  private:

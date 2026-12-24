@@ -5,7 +5,6 @@
 
 namespace ts {
 
-constexpr uint8_t T_CAM_CONFIG = 0x42;
 constexpr size_t WS_FRAME_HEAD = 4;              // type seq len
 constexpr size_t WS_VIDEO_HEAD = 6;              // frame_id capture_ms
 
@@ -57,11 +56,5 @@ class Relay {
   CamConfig camWanted_;
   bool camDirty_ = false;
 };
-
-// WebSocket 二進位訊息的外框（伺服器送出，不加遮罩），回傳外框長度
-size_t wsBinaryHeader(uint8_t out[10], size_t len);
-
-// 一幀 JPEG 的實際長度：從 FF D8 到最後一個 FF D9。不完整時回傳 0
-size_t jpegLength(const uint8_t* data, size_t len);
 
 }  // namespace ts

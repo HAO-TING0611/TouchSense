@@ -7,17 +7,12 @@
 using namespace ts;
 
 // ------------------------------------------------------------------ 文字輸出
-static SemaphoreHandle_t outMutex() {
-  static SemaphoreHandle_t m = xSemaphoreCreateMutex();
-  return m;
-}
-
 void outLine(const char* s) {
-  xSemaphoreTake(outMutex(), portMAX_DELAY);
+  static std::mutex m;
+  std::lock_guard<std::mutex> hold(m);
   if (Serial) { Serial.print(s); Serial.write('\n'); }
   Serial0.print(s);
   Serial0.write('\n');
-  xSemaphoreGive(outMutex());
 }
 
 void outf(const char* fmt, ...) {
@@ -49,6 +44,7 @@ void motorsWrite(const Output& o) {
 
 // ------------------------------------------------------------------ 設定保存（NVS）
 static Preferences prefs;
+bool oledSeen = false;
 
 static const char* key(uint8_t id) {
   static char k[8];
@@ -62,6 +58,7 @@ void settingsLoad() {
   for (int pass = 0; pass < 2 && ok; pass++)
     for (uint8_t id = 1; id <= PARAM_SAVED; id++)
       if (prefs.isKey(key(id))) glove.params.set(id, prefs.getInt(key(id)));
+  oledSeen = prefs.getBool("oled");
   glove.params.dirty = false;
   glove.setError(ERR_NVS, !ok);
 }
@@ -128,6 +125,8 @@ static bool oledReady() {
     oled.setI2CAddress(0x3C << 1);
     oled.begin();
     oled.setFont(u8g2_font_6x12_tr);
+    if (!oledSeen) prefs.putBool("oled", true);  // 只寫這一次：之後重新開機，螢幕沒回應就是壞了
+    oledSeen = true;
   }
   return oledOk = there;
 }
@@ -157,7 +156,7 @@ static void oledTick() {
   char l[5][24];
   {
     GloveGuard g;
-    glove.setError(ERR_OLED, !there);
+    glove.setError(ERR_OLED, !there && oledSeen);
     uint8_t f = glove.features();
     const Nav& n = glove.nav();
     snprintf(l[0], 24, "Sharp%c Heat%c Grab%c", f & FEAT_SHARP ? '+' : '-', f & FEAT_THERMAL ? '+' : '-', f & FEAT_GRASP ? '+' : '-');
@@ -167,7 +166,8 @@ static void oledTick() {
     else snprintf(l[2], 24, "Temp %.1f C", glove.temp().hot / 100.0f);
     if (glove.battPct() == 255) snprintf(l[3], 24, "Batt --");
     else snprintf(l[3], 24, "Batt %u%% %.2fV", glove.battPct(), glove.battMv() / 1000.0f);
-    if (glove.errors() & (ERR_TOF | ERR_THERMAL)) snprintf(l[4], 24, "SENSOR ERROR");
+    if (glove.muted()) snprintf(l[4], 24, "BATT EMPTY: NO ALERTS");
+    else if (glove.errors() & (ERR_TOF | ERR_THERMAL)) snprintf(l[4], 24, "SENSOR ERROR");
     else snprintf(l[4], 24, "%s", glove.alerts() ? "!! DANGER !!" : glove.connected() ? "Phone OK" : "No phone");
   }
   if (!there) return;
@@ -178,7 +178,9 @@ static void oledTick() {
   oled.sendBuffer();
 }
 
-// ------------------------------------------------------------------ 板載 LED：黃 開機、紅 異常、紫 警示、藍 手機已連線、綠 正常
+// ------------------------------------------------------------------ 狀態燈
+// 板載 RGB：黃 開機、紅 感測器異常、紅色慢閃 電量低、紫 警示、藍 手機已連線、綠 正常。電量用完、不再警示時只有紅色慢閃。
+// 主板 D8、D9（麵包板版沒有）：綠 正常運作，紅 感測器異常或電量用完
 static volatile uint32_t holdColor = 0, holdAt = 0, holdMs = 0;
 
 void ledHold(uint32_t rgb, uint32_t ms) {
@@ -190,12 +192,19 @@ void ledHold(uint32_t rgb, uint32_t ms) {
 
 static void ledTick() {
   static uint32_t shown = 0xFFFFFFFF;
+  const uint32_t blink = millis() / 1000 % 2 ? 0x280000 : 0;
   uint32_t c;
+  bool starting, bad;
   {
     GloveGuard g;
-    c = glove.lifecycle() == LC_INIT ? 0x181000 : glove.errors() & (ERR_TOF | ERR_THERMAL) ? 0x280000
-        : glove.alerts() ? 0x200020 : glove.connected() ? 0x000028 : 0x001800;
+    const bool fault = glove.errors() & (ERR_TOF | ERR_THERMAL), muted = glove.muted();
+    starting = glove.lifecycle() == LC_INIT;
+    bad = fault || muted;
+    c = starting ? 0x181000 : muted ? blink : fault ? 0x280000 : glove.alerts() ? 0x200020
+        : glove.battStage() != BATT_NORMAL ? blink : glove.connected() ? 0x000028 : 0x001800;
   }
+  digitalWrite(GREEN_PIN, !starting && !bad);
+  digitalWrite(RED_PIN, bad);
   if (holdMs && millis() - holdAt < holdMs) c = holdColor;
   if (c != shown) rgbLedWrite(LED_PIN, (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c);
   shown = c;
@@ -204,12 +213,13 @@ static void ledTick() {
 // ------------------------------------------------------------------
 void i2c1Begin() {
   Wire1.begin(SDA1_PIN, SCL1_PIN, 400000);
-  Wire1.setTimeOut(50);
 }
 
 void houseBegin() {
   pinMode(CHG_PIN, INPUT_PULLUP);
   pinMode(PGOOD_PIN, INPUT_PULLUP);
+  pinMode(GREEN_PIN, OUTPUT);
+  pinMode(RED_PIN, OUTPUT);
   i2c1Begin();
 }
 
@@ -221,7 +231,7 @@ void houseTick(uint32_t now) {
     batteryTick();
     oledTick();
     bool save;
-    { GloveGuard g; save = glove.paramsToSave(now); }
+    { GloveGuard g; save = glove.paramsToSave(millis()); }
     if (save) settingsSave();
   }
 }

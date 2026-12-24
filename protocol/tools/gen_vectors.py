@@ -14,9 +14,8 @@ Usage (standard library only, no packages needed):
     py -3 protocol/tools/gen_vectors.py --check       write nothing; fail (exit 1) if
                                                       vectors/ or PROTOCOL.md are stale
 
-The script is the executable form of the spec: when the protocol changes, change
-PROTOCOL.md, this file, the two protocol.h (firmware/sensor and firmware/vision, src/core),
-the app's GloveProtocol.kt and tools/fake_glove/fake_glove.py together.
+The script is the executable form of the spec. The files that have to change together
+are listed at the top of PROTOCOL.md.
 """
 
 import argparse
@@ -323,11 +322,11 @@ def build_vectors():
 
     v.append(Vector("26_test_run", T_TEST_RUN, 0x17, "TEST_RUN", [
         ("item", "B", TI_MOTOR),
-        ("arg", "B", 3),
+        ("arg", "B", 5),
         ("value", "B", 160),
         ("reserved", "B", 0),
         ("ms", "H", 500),
-    ], "讓 ERM3 以強度 160 震動 500 ms。"))
+    ], "讓 ERM5 以強度 160 震動 500 ms。"))
 
     v.append(Vector("40_heartbeat_sensor", T_HEARTBEAT_SENSOR, 0x80, "HEARTBEAT（感測端 → XIAO）", [
         ("proto_ver", "B", PROTO_VERSION),
@@ -626,23 +625,13 @@ def self_test(vectors, ws82, stream, expected):
     assert crc16_ccitt_false(body + bytes([crc >> 8, crc & 0xFF])) == 0
     # payload lengths used by the bandwidth budget must match the real vectors
     lengths = {x.file: len(x.payload) for x in vectors}
-    assert lengths["01_status.uart.bin"] == 28
-    assert lengths["02_tof_frame.uart.bin"] == 128
-    assert lengths["03_thermal_frame.uart.bin"] == 1536 == MAX_PAYLOAD
-    assert lengths["04_imu_batch.uart.bin"] == 10 + 12 * IMU_NOMINAL_N
-    assert lengths["05_event.uart.bin"] == 16
-    assert lengths["06_param_value.uart.bin"] == 8
-    assert lengths["20_vision_result.uart.bin"] == 9 + 6 * 2
-    assert lengths["20_vision_result_empty.uart.bin"] == 9
-    assert lengths["21_param_set.uart.bin"] == 8
-    assert lengths["22_param_get.uart.bin"] == 1
-    assert lengths["23_mode_set.uart.bin"] == 1
-    assert lengths["24_haptic_test.uart.bin"] == 12
-    assert lengths["25_stream_ctrl.uart.bin"] == 1
-    assert lengths["26_test_run.uart.bin"] == 6
-    assert lengths["40_heartbeat_sensor.uart.bin"] == 4
-    assert lengths["41_heartbeat_xiao.uart.bin"] == 18
-    assert lengths["42_cam_config.uart.bin"] == 4
+    payload_len = {"01_status": 28, "02_tof_frame": 128, "03_thermal_frame": MAX_PAYLOAD,
+                   "04_imu_batch": 10 + 12 * IMU_NOMINAL_N, "05_event": 16, "06_param_value": 8,
+                   "20_vision_result": 9 + 6 * 2, "20_vision_result_empty": 9, "21_param_set": 8,
+                   "22_param_get": 1, "23_mode_set": 1, "24_haptic_test": 12, "25_stream_ctrl": 1,
+                   "26_test_run": 6, "40_heartbeat_sensor": 4, "41_heartbeat_xiao": 18, "42_cam_config": 4}
+    for name, n in payload_len.items():
+        assert lengths[name + ".uart.bin"] == n, name
     assert struct.unpack("<HI", ws82[:6]) == (WS82_FRAME_ID, WS82_CAPTURE_MS)
     # resynchronisation stream: both length limits must give the same frames
     stats = None
