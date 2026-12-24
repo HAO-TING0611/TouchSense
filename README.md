@@ -74,7 +74,7 @@ flowchart LR
 
 需要 Android 16 以上的手機、USB 傳輸線，以及新版的 [Android Studio](https://developer.android.com/studio)。
 
-1. 下載程式碼：
+1. 下載程式碼，或在這一頁按「Code → Download ZIP」再解壓縮：
 
    ```sh
    git clone https://github.com/HAO-TING0611/TouchSense.git
@@ -105,7 +105,7 @@ flowchart LR
 > [!WARNING]
 > 接 USB 之前先斷開手套自己的電源，避免兩邊同時供電：
 > - 燒**感測板**：把手套的電源開關切到 OFF。
-> - 燒**影像板**：先拔掉 JP2（8 芯線第 2 芯的 3V3），燒完再接回去。
+> - 燒**影像板**：先拔掉 JP2（8 芯線第 2 芯的 3V3），拔掉 USB 之後再接回去。
 
 1. 安裝 [Arduino IDE](https://www.arduino.cc/en/software)。在「偏好設定」的「其他開發版管理員網址」（Additional Boards Manager URLs）加入：
 
@@ -130,7 +130,7 @@ flowchart LR
    影像板一直傳不上去時，按住板子上的 BOOT 再接 USB，接好後放開，再上傳一次。
 
 4. 改熱點密碼：影像板接著 USB，打開「序列埠監控窗」（115200），輸入 `appw 新密碼`（8 到 63 個字），再重新開機。
-5. 裝回電源線，打開手套。手機或電腦連上 Wi-Fi `TouchSense-XXXX`，用瀏覽器開 `http://192.168.4.1`，就能逐項測試感測器、馬達和相機。
+5. 拔掉 USB，接回 JP2，打開手套。手機或電腦連上 Wi-Fi `TouchSense-XXXX`，用瀏覽器開 `http://192.168.4.1`，就能逐項測試感測器、馬達和相機。
 
 > [!IMPORTANT]
 > 第 4 步不要省略。預設密碼 `touchsense` 寫在這個公開的倉庫裡，知道密碼的人在附近就能看到相機畫面、改手套的設定。
@@ -169,6 +169,8 @@ python tools/fake_glove/fake_glove.py
 
 在 Android 模擬器打開 App，點「手機的熱點或同一個 Wi-Fi」，「手套的位址」填 `10.0.2.2`，按「用位址連線」。
 
+連上之後，在模擬手套的視窗輸入指令：`hot 62` 讓前方變燙，`img C:/photo.jpg` 讓相機看到一張照片。執行時會列出全部指令。
+
 ## 資料夾
 
 | 位置 | 內容 |
@@ -185,7 +187,7 @@ python tools/fake_glove/fake_glove.py
 
 - 做好的手套有六顆馬達和一個小螢幕。主圖和 App 裡的外型是下一版設計，還沒印出來。
 - 尖銳物辨識用手套實拍的 25 張照片測過：14 張有尖銳物的認出 11 張，11 張沒有的都沒有誤報。還沒用真的刀測過。
-- App 用模擬手套測過，還沒在手機上接真的手套完整跑過。
+- App 都在模擬器裡測過：大多接模擬手套，也接過真的手套。還沒在實體手機上完整測過。
 
 ## 授權與來源
 
