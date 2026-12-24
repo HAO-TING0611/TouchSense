@@ -15,8 +15,8 @@ class GloveStateTest {
 
     /** What the sensor sees of a [wide] mm wide object whose middle is [x] mm right of the middle of the hand, before a wall. */
     private fun scene(x: Int, mm: Int, wide: Int = 70, wall: Int = 1500, table: Boolean = false) = IntArray(DistanceFilter.ZONES) {
-        // The sensor sits 36 mm left of the middle and is turned 7 degrees to the left; one zone is 5.625 degrees.
-        val at = -36 + mm * tan(Math.toRadians((it % 8 - 3.5) * 5.625 - 7))
+        // The sensor sits 36 mm left of the middle and is turned 1 degree to the left; one zone is 5.625 degrees.
+        val at = -36 + mm * tan(Math.toRadians((it % 8 - 3.5) * 5.625 - 1))
         if (it / 8 in 1..5 && abs(at - x) <= wide / 2) mm else if (table && it / 8 >= 4) TABLE[it / 8 - 4] else wall
     }
 
@@ -38,7 +38,7 @@ class GloveStateTest {
     fun agreesWithTheFirmwareOnSingleColumns() {
         val expected = listOf(
             Triple(3, 200, Direction.LEFT), Triple(5, 200, Direction.AHEAD), Triple(7, 200, Direction.AHEAD),
-            Triple(5, 600, Direction.AHEAD), Triple(7, 600, Direction.RIGHT), Triple(0, 600, Direction.LEFT),
+            Triple(4, 600, Direction.AHEAD), Triple(7, 600, Direction.RIGHT), Triple(0, 600, Direction.LEFT),
         )
         for ((column, mm, side) in expected) {
             assertEquals("column $column at $mm mm", mm to side, see(IntArray(DistanceFilter.ZONES) { if (it / 8 in 1..3 && it % 8 == column) mm else 0 }))
@@ -75,16 +75,58 @@ class GloveStateTest {
         assertSame(zones, DistanceFilter().next(zones).zones)
     }
 
+    /**
+     * wall_right_behind_the_bottle_does_not_pull_the_side in firmware/sensor/test/test_core.cpp: a bottle ahead, 34 cm
+     * away, with the wall about 2 cm behind it.
+     */
+    @Test
+    fun aWallRightBehindTheBottleDoesNotPullTheSide() {
+        val (mm, side) = see(intArrayOf(
+            354, 355, 359, 363, 365, 337, 363, 379,
+            360, 362, 366, 372, 369, 345, 375, 383,
+            365, 369, 374, 378, 358, 339, 383, 392,
+            367, 370, 375, 379, 368, 351, 390, 398,
+            297, 309, 314, 318, 314, 322, 358, 375,
+            193, 203, 214, 219, 221, 238, 254, 270,
+            147, 149, 152, 158, 163, 169, 177, 184,
+            63, 92, 107, 125, 139, 120, 0, 0,
+        ))
+        assertTrue("$mm", mm in 327..347)
+        assertEquals(Direction.AHEAD, side)
+    }
+
+    /**
+     * bottle_on_the_right_wins_over_the_edge_of_the_table in firmware/sensor/test/test_core.cpp: a bottle on the right, 29 cm
+     * away, that only the last column sees. The lower half reads a mix of the table and the wall.
+     */
+    @Test
+    fun aBottleOnTheRightWinsOverTheEdgeOfTheTable() {
+        val (mm, side) = see(intArrayOf(
+            357, 359, 363, 367, 372, 375, 378, 286,
+            359, 360, 365, 371, 374, 379, 381, 295,
+            360, 364, 369, 373, 377, 381, 383, 300,
+            362, 366, 372, 375, 378, 384, 385, 306,
+            363, 365, 292, 299, 375, 381, 385, 300,
+            332, 259, 262, 235, 268, 276, 351, 285,
+            263, 250, 249, 255, 261, 266, 270, 259,
+            168, 157, 159, 182, 190, 185, 194, 0,
+        ))
+        assertTrue("$mm", mm in 276..306)
+        assertEquals(Direction.RIGHT, side)
+        // Something very near still counts when only the lower half sees it.
+        assertEquals(90, see(IntArray(DistanceFilter.ZONES) { if (it >= 48 && it % 8 in 3..5) 90 else 400 }).first)
+    }
+
     @Test
     fun theSideDoesNotJumpAtTheBorders() {
         fun column(column: Int, mm: Int) = IntArray(DistanceFilter.ZONES) { if (it / 8 in 1..3 && it % 8 == column) mm else 0 }
-        val between = column(5, 240)                     // 30 mm left: between the borders for coming (35) and going (27)
+        val between = column(4, 190)                     // 30 mm left: between the borders for coming (35) and going (27)
         assertEquals(Direction.AHEAD, see(between).second)
         see(column(3, 200), filter)
         assertEquals(Direction.LEFT, see(between, filter).second)
-        assertEquals(Direction.AHEAD, see(column(5, 480), filter).second)      // 24 mm left
+        assertEquals(Direction.AHEAD, see(column(4, 380), filter).second)      // 24 mm left
         // One odd image does not move it; after a moment without an object the next one counts at once.
-        see(column(6, 300), filter)
+        see(column(5, 285), filter)
         assertEquals(Direction.AHEAD, filter.next(column(3, 200)).direction)
         filter.next(IntArray(DistanceFilter.ZONES))
         assertEquals(Direction.LEFT, filter.next(column(3, 200)).direction)

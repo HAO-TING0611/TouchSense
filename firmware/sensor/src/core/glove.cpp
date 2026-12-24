@@ -550,7 +550,12 @@ Output Glove::think() {
     arb_.cancel(N_MODE_ON);
     arb_.cancel(N_MODE_OFF);
   }
-  uint8_t want = arb_.tick(now, in) & (uint8_t)params[P_MOTOR_MASK];
+  uint8_t want = arb_.tick(now, in), mask = (uint8_t)params[P_MOTOR_MASK];
+  if (!(mask & (M_WRIST_L | M_WRIST_R))) {     // 4 顆馬達的手套（1、3 號關閉）：腕側左右的提示改由同一側的 4、6 號震
+    if (want & M_WRIST_L) want |= M_TIP_L;
+    if (want & M_WRIST_R) want |= M_TIP_R;
+  }
+  want &= mask;
   const Phrase& cur = arb_.current();
   uint8_t on = stagger_.step(want);
   uint8_t top = params[P_MOTOR_MAX] < cap ? (uint8_t)params[P_MOTOR_MAX] : cap;

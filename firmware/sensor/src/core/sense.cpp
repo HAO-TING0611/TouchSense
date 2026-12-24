@@ -88,17 +88,35 @@ Nav NavFilter::update(const uint16_t raw[64]) {
   uint16_t mm[64];
   memcpy(mm, raw, sizeof mm);
   dropTable(mm);
-  uint16_t nearest = DIST_NONE;
-  for (int i = 0; i < 64; i++)
-    if (mm[i] && mm[i] < nearest) nearest = mm[i];
+  // 桌面和牆交界的格子會混出比物體還近的假距離，而且都在下半部。所以先看上半部；下半部要近很多（6 成以內）才算數。
+  // 代價：矮的東西如果只在下半部、又沒有比後面的東西近很多，會等手靠近或往下指才提示
+  uint16_t upper = DIST_NONE, lower = DIST_NONE;
+  for (int i = 0; i < 64; i++) {
+    uint16_t& half = i < 32 ? upper : lower;
+    if (mm[i] && mm[i] < half) half = mm[i];
+  }
+  const bool low = upper == DIST_NONE || lower < 0.6f * upper;
+  const uint16_t nearest = low ? lower : upper;
   hist_[at_] = nearest;
   at_ = (uint8_t)((at_ + 1) % 3);
   out_.mm = median3(hist_[0], hist_[1], hist_[2]);
   if (nearest != DIST_NONE) {
+    // 同一個物體：和最近點差 2 cm 內，而且連在一起。只看距離的話，緊貼在後面的牆也會算進來，左右就偏了。
+    // 物體邊緣的格子會混到背景而偏遠，不算
+    bool same[64] = {};
+    for (int i = low ? 32 : 0; i < 64; i++) if (mm[i] == nearest) { same[i] = true; break; }
+    for (bool more = true; more;) {
+      more = false;
+      for (int i = 0; i < 64; i++) {
+        if (same[i] || !mm[i] || mm[i] > nearest + 20 || mm[i] + 20 < nearest) continue;
+        int row = i / 8, col = i % 8;
+        if ((col > 0 && same[i - 1]) || (col < 7 && same[i + 1]) || (row > 0 && same[i - 8]) || (row < 7 && same[i + 8])) same[i] = more = true;
+      }
+    }
     float sum = 0;
     int n = 0;
     for (int i = 0; i < 64; i++) {
-      if (!mm[i] || mm[i] > nearest + 20) continue;               // 同一個物體：最近點後方 2 cm 內。物體邊緣的格子會混到背景而偏遠，不算
+      if (!same[i]) continue;
       sum += TOF_X_MM + mm[i] * RAY.yawed[i % 8];
       n++;
     }

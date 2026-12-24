@@ -141,14 +141,18 @@ class DistanceFilter {
 
     fun next(zones: IntArray): Distance {
         val mm = withoutTable(zones)
-        val nearest = mm.filter { it > 0 }.minOrNull() ?: NONE
+        // Where the table meets the wall, zones of the lower half read nearer than anything that is there. So the upper
+        // half decides, unless the lower half sees something much nearer (under 60 %).
+        val upper = nearestIn(mm, 0 until HALF)
+        val lower = nearestIn(mm, HALF until ZONES)
+        val low = upper == NONE || lower < 0.6f * upper
+        val nearest = if (low) lower else upper
         last[at] = nearest
         at = (at + 1) % last.size
         if (nearest == NONE) {
             middle = null
         } else {
-            // The same object: everything up to 2 cm behind the nearest zone. Zones on its edge also see what is behind it.
-            val own = mm.indices.filter { mm[it] in 1..nearest + 20 }
+            val own = sameObject(mm, ((if (low) HALF else 0) until ZONES).first { mm[it] == nearest })
             var sum = 0f
             for (i in own) sum += TOF_X_MM + mm[i] * ACROSS[i % WIDTH]
             val now = sum / own.size
@@ -162,6 +166,26 @@ class DistanceFilter {
             }
         }
         return Distance(zones, last.sorted()[1].takeIf { it != NONE }, direction)
+    }
+
+    private fun nearestIn(mm: IntArray, zones: IntRange) = zones.minOf { if (mm[it] == 0) NONE else mm[it] }
+
+    /**
+     * The zones of one object: connected to [nearest] side by side and at most 2 cm nearer or farther. A wall close behind
+     * the object is not connected, and zones on its edge, which also see what is behind it, are too far away.
+     */
+    private fun sameObject(mm: IntArray, nearest: Int): List<Int> {
+        val own = BooleanArray(ZONES)
+        fun add(i: Int) {
+            if (own[i] || mm[i] == 0 || abs(mm[i] - mm[nearest]) > 20) return
+            own[i] = true
+            if (i % WIDTH > 0) add(i - 1)
+            if (i % WIDTH < WIDTH - 1) add(i + 1)
+            if (i >= WIDTH) add(i - WIDTH)
+            if (i < ZONES - WIDTH) add(i + WIDTH)
+        }
+        add(nearest)
+        return own.indices.filter { own[it] }
     }
 
     /**
@@ -223,12 +247,17 @@ class DistanceFilter {
     companion object {
         const val WIDTH = 8
         const val ZONES = 64
+        /** The first zone of the lower half. */
+        private const val HALF = ZONES / 2
         private const val NONE = 0xFFFF
         /** NAV_MAX_MM: the range of grasp assistance. */
         private const val REACH_MM = 800
-        /** Where the sensor sits, from the middle of the hand (negative = left), and how far it is turned to the left. */
+        /**
+         * Where the sensor sits, from the middle of the hand, and how far it is turned (negative = left). The firmware calls
+         * the angle provisional: when TOF_YAW_DEG changes in sense.h, change it here, too.
+         */
         private const val TOF_X_MM = -36f
-        private const val TOF_YAW_DEG = -7f
+        private const val TOF_YAW_DEG = -1f
         /** An object counts as left or right when its middle is farther than this from the middle of the hand. */
         private const val SIDE_MM = 35f
         private const val SLACK_MM = 8f

@@ -9,8 +9,9 @@ enum Side : uint8_t { LEFT, MIDDLE, RIGHT };
 constexpr uint16_t DIST_NONE = 0xFFFF;     // 沒有目標
 constexpr uint16_t NAV_MAX_MM = 800;       // 輔助抓取的範圍 5–80 cm
 
-// ToF 相對手中心的位置（右手、手背朝上，負 = 拇指側 = 左）：設計值 36 mm；朝左歪是 2026-12-23 用兩段瓶子錄影量的，ToF 重新固定後要重量
-constexpr float TOF_X_MM = -36.0f, TOF_YAW_DEG = -7.0f;
+// ToF 相對手中心的位置（右手、手背朝上，負 = 拇指側 = 左）：設計值 36 mm。角度是 2026-12-24 扶正感測頭後，用一次放在正前方的瓶子量的，
+// 是暫時值：感測頭扭動、ToF 重插或換外殼後都要重量
+constexpr float TOF_X_MM = -36.0f, TOF_YAW_DEG = -1.0f;
 constexpr float SIDE_MM = 35.0f;           // 物體中心離手中心超過這個距離才算左或右
 
 struct Nav {

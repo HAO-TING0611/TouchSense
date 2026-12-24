@@ -315,13 +315,52 @@ TEST(bottle_on_a_table_is_found_instead_of_the_table) {
 }
 
 TEST(side_is_judged_from_the_middle_of_the_hand) {
-  const struct { int col, mm; Side side; } T[] = {{3, 200, LEFT}, {5, 200, MIDDLE}, {7, 200, MIDDLE}, {5, 600, MIDDLE}, {7, 600, RIGHT}, {0, 600, LEFT}};
+  const struct { int col, mm; Side side; } T[] = {{3, 200, LEFT}, {5, 200, MIDDLE}, {7, 200, MIDDLE}, {4, 600, MIDDLE}, {7, 600, RIGHT}, {0, 600, LEFT}};
   for (auto& t : T) {
     NavFilter f; Nav n; uint16_t mm[64] = {};
     for (int y = 1; y < 4; y++) mm[y * 8 + t.col] = (uint16_t)t.mm;
     for (int k = 0; k < 5; k++) n = f.update(mm);
     CHECK(n.side == t.side);
   }
+}
+
+TEST(wall_right_behind_the_bottle_does_not_pull_the_side) {
+  const uint16_t real[64] = {                              // 2026-12-24 實錄（中位數）：瓶子約 34 cm、在中間，牆在它後面約 2 cm
+    354, 355, 359, 363, 365, 337, 363, 379,
+    360, 362, 366, 372, 369, 345, 375, 383,
+    365, 369, 374, 378, 358, 339, 383, 392,
+    367, 370, 375, 379, 368, 351, 390, 398,
+    297, 309, 314, 318, 314, 322, 358, 375,
+    193, 203, 214, 219, 221, 238, 254, 270,
+    147, 149, 152, 158, 163, 169, 177, 184,
+    63, 92, 107, 125, 139, 120, 0, 0};
+  NavFilter f;
+  Nav n;
+  for (int k = 0; k < 10; k++) n = f.update(real);
+  CHECK(n.mm >= 327 && n.mm <= 347);
+  CHECK(n.side == MIDDLE);
+}
+
+TEST(bottle_on_the_right_wins_over_the_edge_of_the_table) {
+  const uint16_t real[64] = {                              // 2026-12-24 實錄（中位數）：瓶子約 29 cm 在右邊，只有最右欄看得到；下半部是桌面和牆混出來的讀值
+    357, 359, 363, 367, 372, 375, 378, 286,
+    359, 360, 365, 371, 374, 379, 381, 295,
+    360, 364, 369, 373, 377, 381, 383, 300,
+    362, 366, 372, 375, 378, 384, 385, 306,
+    363, 365, 292, 299, 375, 381, 385, 300,
+    332, 259, 262, 235, 268, 276, 351, 285,
+    263, 250, 249, 255, 261, 266, 270, 259,
+    168, 157, 159, 182, 190, 185, 194, 0};
+  NavFilter f;
+  Nav n;
+  for (int k = 0; k < 10; k++) n = f.update(real);
+  CHECK(n.mm >= 276 && n.mm <= 306);
+  CHECK(n.side == RIGHT);
+  uint16_t mm[64];                                         // 下方很近的東西仍然要算
+  for (int i = 0; i < 64; i++) mm[i] = i >= 48 && i % 8 >= 3 && i % 8 <= 5 ? 90 : 400;
+  NavFilter g;
+  for (int k = 0; k < 10; k++) n = g.update(mm);
+  CHECK(n.mm == 90);
 }
 
 // ------------------------------------------------------------------ 警示
@@ -556,6 +595,28 @@ TEST(motors_start_one_by_one_and_respect_the_cap) {
   s.g.onBattery(true, 4000, 80, 0); s.step(); CHECK(s.g.dutyCap() == 191);
   s.g.onBattery(true, 4000, 80, PWR_USB_PRESENT); CHECK(s.g.dutyCap() == 173);
   s.g.onBattery(true, 2900, 80, 0); CHECK(s.g.dutyCap() == 255);
+}
+
+TEST(four_motor_glove_keeps_left_and_right) {
+  const uint8_t FOUR = M_WRIST_M | M_TIP_L | M_TIP_M | M_TIP_R;
+  auto felt = [](Sim& s, uint32_t ms) { uint8_t m = 0; for (uint32_t end = s.t + ms; s.t < end;) { s.step(); m |= s.motors(); } return m; };
+  for (int four = 0; four < 2; four++) {
+    Sim s; s.boot(); s.connect();
+    if (four) s.setParam(P_MOTOR_MASK, FOUR);
+    s.fromPhone(T_MODE_SET, {FEAT_THERMAL}); s.run(1500);
+    s.hot = 4000; s.run(1500);
+    CHECK(felt(s, 1000) == (four ? M_TIP_L : M_WRIST_L));                     // 熱源在左邊
+    s.hot = 6500; s.run(1500); CHECK(felt(s, 2000) == (four ? FOUR : (uint8_t)M_ALL)); // 危險：有裝的全部震
+    Sim q; q.boot(); q.connect();
+    if (four) q.setParam(P_MOTOR_MASK, FOUR);
+    q.fromPhone(T_MODE_SET, {0}); q.run(3000);
+    q.g.onBattery(true, 3600, 15, 0);
+    CHECK((felt(q, 1500) & ~M_WRIST_M) == (four ? M_TIP_L | M_TIP_R : M_WRIST_L | M_WRIST_R));   // 低電量；中間那顆可能還在播別的告知
+  }
+  Sim s; s.boot(); s.connect();                                               // 6 顆的手套只關 1 號：不換邊、不補
+  s.setParam(P_MOTOR_MASK, M_ALL & ~M_WRIST_L);
+  s.fromPhone(T_MODE_SET, {0}); s.run(3000);
+  s.g.onBattery(true, 3600, 15, 0); CHECK((felt(s, 1500) & ~M_WRIST_M) == M_WRIST_R);
 }
 
 TEST(low_battery_stages) {
