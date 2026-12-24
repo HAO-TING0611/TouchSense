@@ -47,9 +47,7 @@ import edu.saihs.touchsense.ui.components.PlainIconButton
 import edu.saihs.touchsense.ui.components.SettingRow
 import edu.saihs.touchsense.ui.components.Signs
 import edu.saihs.touchsense.ui.components.TopLine
-import edu.saihs.touchsense.ui.components.WHOLE
 import edu.saihs.touchsense.ui.components.isWide
-import edu.saihs.touchsense.ui.components.rememberBeat
 import edu.saihs.touchsense.ui.components.signalName
 import edu.saihs.touchsense.ui.glove.CHOICES
 import edu.saihs.touchsense.ui.glove.Fault
@@ -62,6 +60,7 @@ import edu.saihs.touchsense.ui.glove.at
 import edu.saihs.touchsense.ui.glove.faultsOf
 import edu.saihs.touchsense.ui.glove.feltNow
 import edu.saihs.touchsense.ui.glove.forTitle
+import edu.saihs.touchsense.ui.glove.motorsNow
 import edu.saihs.touchsense.ui.glove.onModel
 import edu.saihs.touchsense.ui.glove.pieces
 import edu.saihs.touchsense.ui.glove.rememberGloveModel
@@ -161,7 +160,7 @@ private fun GloveModelCard(g: GloveState, signal: Signal?, faults: List<Fault>, 
             told?.onModel == true -> listOf(Note(stringResource(told.title), stringResource(told.text), told.part!!.pieces, Alignment.TopStart, bad = told.broken))
             else -> emptyList()
         }
-        GloveViewer(model, chosen, onChoose, notes, broken, busyPieces(g), g.connected, stringResource(R.string.cd_glove_model), { failed = true }, place, head)
+        GloveViewer(model, chosen, onChoose, notes, broken, motorsNow(g), g.connected, stringResource(R.string.cd_glove_model), { failed = true }, place, head)
     } else Box(place, Alignment.Center) {
         // Without the graphics chip there is still the flat drawing.
         if (loaded != null) GloveDrawing(
@@ -201,23 +200,11 @@ private fun PartTitle(part: Part, g: GloveState, fault: Fault?) =
     if (fault != null) Title(stringResource(fault.title), stringResource(fault.text), fault.broken)
     else Title(stringResource(part.fullName), stringResource(if (g.status != null) R.string.part_fine else if (g.connected) R.string.no_readings else R.string.part_unknown))
 
-/** The motors that run at this moment. */
-@Composable
-private fun busyPieces(g: GloveState): Set<String> {
-    val buzz = feltNow(g)?.buzz.orEmpty()
-    val beat = rememberBeat(buzz)
-    return motorPieces(if (beat == WHOLE) buzz else listOfNotNull(buzz.getOrNull(beat)))
-}
-
 /** The motors of [buzz] in the model. */
 private fun motorPieces(buzz: List<Buzz>): Set<String> {
     val all = buzz.fold(0) { m, b -> m or b.motors }
-    return MOTOR_PIECES.filterKeys { all and it.mask != 0 }.values.toSet()
+    return Motor.entries.filter { all and it.mask != 0 }.mapTo(HashSet()) { it.pieces.first() }
 }
-
-private val MOTOR_PIECES = mapOf(
-    Motor.LEFT to "motor_l", Motor.FRONT to "motor_f", Motor.RIGHT to "motor_r", Motor.BACK to "motor_b",
-)
 
 /** What the glove tells about [part], the most important first. */
 @Composable

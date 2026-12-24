@@ -82,6 +82,15 @@ glove, too.
 - `ui/glove/GlovePainter.kt` draws it with OpenGL ES 3.0, without a library: faces in the color of the card, edges and
   outlines as lines with round ends. A thread of its own draws, and only when something changes: at rest it draws
   nothing. When the graphics chip cannot do it, a flat drawing takes its place.
+- **Glove > Developer > Hardware check** plays the check on the model (`GloveCheck.kt`): the glove comes apart, each part
+  lights up while it is tested, goes back and gets a check mark. The picture may lag behind the results, never run ahead
+  of them. A broken part stays outside, red and with a cross. Only when the glove itself reports that nothing is wrong
+  does it turn round once, faster and faster, and say "Check complete". The motors get no mark, because only a hand can
+  tell whether they run. The display is not on the model, so it shows in the list below only.
+- **Glove > Vibration** shows the glove as its wearer sees it (`MotorSwitches.kt`). The motors shine through the case and
+  are the switches.
+- Around a motor that runs there are waves (`MotorWaves.kt`), on both pages and on the motors of the big model. The app
+  works out which one runs from `pattern_id`; during a test the glove names it in TEST_RESULT.
 - Measured on the emulator only: 60 pictures a second while it moves.
 
 ## The four motors

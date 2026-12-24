@@ -129,11 +129,15 @@ class LiveDataViewModel(repo: DeviceRepository) : ViewModel() {
 // ---------------------------------------------------------------- Hardware check
 
 data class HardwareCheckState(
+    /** Counts the checks. */
+    val run: Int = 0,
     val running: Boolean = false,
     /** Results so far, by test item. */
     val results: Map<Int, GloveProtocol.TestResult> = emptyMap(),
     /** The glove's closing line, or why it refused; written by the glove in Chinese. */
     val message: String? = null,
+    /** The glove is done and found nothing wrong. */
+    val healthy: Boolean = false,
     /** The results stopped coming before the glove was done. */
     val stopped: Boolean = false,
     val motor: MotorTest = MotorTest(),
@@ -155,7 +159,7 @@ class HardwareCheckViewModel(private val repo: DeviceRepository) : ViewModel() {
                 if (!_state.value.running) return@collect
                 if (r.item == GloveProtocol.TEST_ALL && r.verdict != GloveProtocol.VERDICT_RUNNING) {
                     timeout?.cancel()
-                    _state.update { it.copy(running = false, message = r.text) }
+                    _state.update { it.copy(running = false, message = r.text, healthy = r.verdict == GloveProtocol.VERDICT_PASS) }
                 } else {
                     _state.update { it.copy(results = it.results + (r.item to r)) }
                     waitForNext()
@@ -166,7 +170,7 @@ class HardwareCheckViewModel(private val repo: DeviceRepository) : ViewModel() {
 
     fun start() {
         val sent = repo.startHardwareCheck()
-        _state.value = HardwareCheckState(running = sent, stopped = !sent)
+        _state.update { HardwareCheckState(it.run + 1, running = sent, stopped = !sent) }
         if (sent) waitForNext()
     }
 

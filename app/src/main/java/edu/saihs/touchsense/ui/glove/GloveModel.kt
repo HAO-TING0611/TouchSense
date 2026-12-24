@@ -2,6 +2,7 @@ package edu.saihs.touchsense.ui.glove
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import edu.saihs.touchsense.model.Motor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -158,9 +159,18 @@ val Part.pieces: List<String>
         Part.THERMAL -> listOf("thermal")
         Part.DISTANCE -> listOf("distance")
         Part.CAMERA -> listOf("camera")
-        Part.MOTORS -> listOf("motor_l", "motor_r", "motor_f", "motor_b", "pod_l", "pod_r", "pod_f", "pod_b")
+        Part.MOTORS -> Motor.entries.flatMap { it.pieces }
         Part.BOARD -> listOf("board", "devkit")
         Part.DISPLAY -> emptyList()
+    }
+
+/** The motor itself, then the holder around it. */
+val Motor.pieces: List<String>
+    get() = when (this) {
+        Motor.LEFT -> listOf("motor_l", "pod_l")
+        Motor.FRONT -> listOf("motor_f", "pod_f")
+        Motor.RIGHT -> listOf("motor_r", "pod_r")
+        Motor.BACK -> listOf("motor_b", "pod_b")
     }
 
 /** The parts that can be chosen on the model. */
@@ -168,6 +178,13 @@ val CHOICES = listOf(Part.BATTERY, Part.THERMAL, Part.DISTANCE, Part.CAMERA, Par
 
 /** The whole glove, as on the renders of the design: from the front, a little from the thumb's side. */
 val WHOLE_GLOVE = Look(-37f, 34f, 232f, P3(-2f, 26f, 38f))
+
+/** The closed glove from closer up, and all of it when it is taken apart, from nearly the same side. */
+val GLOVE_CLOSED = Look(-40f, 30f, 190f, P3(4f, 28f, 40f))
+val GLOVE_APART = Look(-46f, 24f, 200f, P3(14f, 61f, 61f))
+
+/** The hand with the glove as its owner sees it, fingers up. */
+val FROM_THE_ARM = Look(188f, 66f, 176f, P3(-1f, 74f, 30f))
 
 /** The best view of [part] when the glove is taken apart. */
 fun GloveModel.lookAt(part: Part): Look {

@@ -24,7 +24,11 @@ data class ModelScene(
     val broken: Set<Part> = emptySet(),
     /** The pieces that do something right now, like a motor that runs. */
     val busy: Set<String> = emptySet(),
-)
+    /** Pieces that go a way of their own, and how far they are on it (as [open]). */
+    val own: Map<String, Float> = emptyMap(),
+) {
+    fun openOf(piece: GloveModel.Piece) = own[piece.id] ?: open
+}
 
 /** [ground] has to be the color of what lies behind the model: its faces have the same, so only the lines are seen. */
 @Immutable
@@ -131,7 +135,7 @@ class GlovePainter(private val model: GloveModel) {
                 lifted != null || p.id in LOGO -> c.tone to c.toneShade
                 else -> c.ground to c.shade
             }
-            faces.move(p.move * s.open)
+            faces.move(p.move * s.openOf(p))
             faces.color("color", c.ground, light, shade)
             faces.color("shade", c.ground, dark, if (p.isWorn) shade * 0.3f else shade)
             GLES30.glUniform1f(faces["alpha"], alpha)
@@ -154,7 +158,7 @@ class GlovePainter(private val model: GloveModel) {
             for (p in pieces) {
                 val part = if (program === edges) p.edges else p.curves
                 if (part.count == 0) continue
-                program.move(p.move * s.open)
+                program.move(p.move * s.openOf(p))
                 program.color("color", if (partOf[p.id] in s.broken) s.colors.bad else s.colors.ink)
                 GLES30.glUniform1f(program["alpha"], clear(p))
                 data.from(part.first)

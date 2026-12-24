@@ -345,6 +345,8 @@
     <string name="check_fail">異常</string>
     <string name="check_look">請確認</string>
     <string name="check_not_done">未執行</string>
+    <string name="check_complete">檢查完成</string>
+    <string name="check_healthy">零件都健康</string>
     <string name="check_front_wires">感測頭線路</string>
     <string name="check_back_wires">手背線路</string>
     <string name="check_boards">兩塊板子的連線</string>

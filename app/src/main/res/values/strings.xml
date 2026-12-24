@@ -345,6 +345,8 @@
     <string name="check_fail">Fault</string>
     <string name="check_look">Check it</string>
     <string name="check_not_done">Not done</string>
+    <string name="check_complete">Check complete</string>
+    <string name="check_healthy">Every part is healthy</string>
     <string name="check_front_wires">Sensor head wires</string>
     <string name="check_back_wires">Hand-back wires</string>
     <string name="check_boards">Link between the boards</string>

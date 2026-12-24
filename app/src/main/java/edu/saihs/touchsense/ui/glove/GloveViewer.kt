@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import edu.saihs.touchsense.R
 import edu.saihs.touchsense.TouchSenseApp
+import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.ui.theme.AppTheme
 import kotlin.math.PI
 import kotlin.math.exp
@@ -195,10 +196,7 @@ class Stage(private val model: GloveModel) {
         val k = EaseInOutCubic.transform(t)
         // From one part to another a step back shows where both are.
         val back = if (from.open > 0.5f && to.open > 0.5f) 1 + 0.45f * sin(PI.toFloat() * k) else 1f
-        val look = Look(
-            mix(a.yaw, b.yaw, k) + turned, mix(a.pitch, b.pitch, k), exp(mix(ln(a.span), ln(b.span), k)) * back,
-            P3(mix(a.at.x, b.at.x, k), mix(a.at.y, b.at.y, k), mix(a.at.z, b.at.z, k)),
-        )
+        val look = mix(a, b, k).let { it.copy(yaw = it.yaw + turned, span = it.span * back) }
         // First it opens, then the part lights up; the other way round, first the light goes out.
         val open = mix(from.open, to.open, if (to.open > from.open) EaseInOutCubic.transform(min(1f, t / 0.65f)) else EaseInOutCubic.transform(max(0f, (t - 0.15f) / 0.85f)))
         val lifted = (from.lifted.keys + to.lifted.keys).associateWith {
@@ -214,6 +212,10 @@ class Stage(private val model: GloveModel) {
         val through = broken.filter { it.pieces.isNotEmpty() && it !in p.lifted }.associateWith { 1 - dim }
         return ModelScene(p.look, colors, density, p.open, through + p.lifted, dim, broken, busy)
     }
+
+    /** The camera on that view, and how far everything is apart. */
+    fun camera(size: Size) = ModelCamera(now().look, size.width, size.height)
+    val open: Float get() = now().open
 
     /** Which part a finger at [at] means, on a view of [width] x [height] pixels. */
     fun partAt(at: Offset, width: Float, height: Float, slack: Float): Part? = now().let { model.partAt(at, ModelCamera(it.look, width, height), it.open, slack) }
@@ -233,6 +235,12 @@ class Stage(private val model: GloveModel) {
 
 private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
 
+/** [t] of the way from one view to another. */
+fun mix(a: Look, b: Look, t: Float) = Look(
+    mix(a.yaw, b.yaw, t), mix(a.pitch, b.pitch, t), exp(mix(ln(a.span), ln(b.span), t)),
+    P3(mix(a.at.x, b.at.x, t), mix(a.at.y, b.at.y, t), mix(a.at.z, b.at.z, t)),
+)
+
 private fun smooth(from: Float, to: Float, x: Float) = ((x - from) / (to - from)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
 /**
@@ -241,7 +249,7 @@ private fun smooth(from: Float, to: Float, x: Float) = ((x - from) / (to - from)
  */
 @Composable
 fun GloveViewer(
-    model: GloveModel, chosen: Part?, onChoose: (Part?) -> Unit, notes: List<Note>, broken: Set<Part>, busy: Set<String>, alive: Boolean, description: String,
+    model: GloveModel, chosen: Part?, onChoose: (Part?) -> Unit, notes: List<Note>, broken: Set<Part>, running: Set<Motor>, alive: Boolean, description: String,
     onFailed: () -> Unit, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit,
 ) {
     val stage = remember(model) { Stage(model) }
@@ -267,7 +275,9 @@ fun GloveViewer(
                 }
             },
     ) {
+        val busy = running.mapTo(HashSet()) { it.pieces.first() }
         ModelView(model, { stage.scene(colors, density, broken, busy) }, onFailed, Modifier.fillMaxSize().semantics { contentDescription = description })
+        if (chosen == Part.MOTORS) MotorWaves(model, running, stage::camera, stage::open, Modifier.matchParentSize())
         Notes(notes, stage, Modifier.matchParentSize())
         content()
     }

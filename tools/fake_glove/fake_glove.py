@@ -178,6 +178,21 @@ def run_checks(c):
 bench = 0   # 每次馬達測試加 1；換成新的測試時，舊的就不再回報「震完」
 
 
+def run_sequence(c, mine):
+    """四顆依序各震半秒，間隔一秒：和韌體一樣，換到哪一顆就回報哪一顆。"""
+    try:
+        for motor in (2, 4, 5, 6):
+            if mine != bench:
+                return
+            with lock:
+                c.sendall(message(8, 0, struct.pack("<BBH", 0x11, 0, motor << 8 | 255)))
+            time.sleep(1)
+        with lock:
+            c.sendall(message(8, 0, struct.pack("<BBH", 0x11, 3, 0)))
+    except OSError:
+        pass
+
+
 def run_motor(c, motor, ms, mine):
     """單顆馬達測試：開始、時間到再回報要由人確認。"""
     def report(verdict, value=0, text=""):
@@ -218,6 +233,7 @@ def set_param(i, v):
 
 def answer(m, c):
     """設定與測試的回覆。"""
+    global bench
     def value(i, result):
         return 6, struct.pack("<BBHi", i, result, 0, get_param(i))
     if m[0] == 0x22:
@@ -234,8 +250,11 @@ def answer(m, c):
         if m[4] == 1:
             threading.Thread(target=run_checks, args=(c,), daemon=True).start()
             return []
+        if m[4] == 0x11 and not alerts:
+            bench += 1
+            threading.Thread(target=run_sequence, args=(c, bench), daemon=True).start()
+            return []
         if m[4] == 0x10:
-            global bench
             motor, ms = m[5], struct.unpack("<H", m[8:10])[0] or 500
             print(f"  馬達 {motor}，{ms} ms", flush=True)
             if alerts:

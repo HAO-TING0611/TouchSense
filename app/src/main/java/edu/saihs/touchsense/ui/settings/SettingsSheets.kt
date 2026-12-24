@@ -83,7 +83,6 @@ import edu.saihs.touchsense.ui.components.InfoRow
 import edu.saihs.touchsense.ui.components.MARGIN
 import edu.saihs.touchsense.ui.components.MainButton
 import edu.saihs.touchsense.ui.components.MainCard
-import edu.saihs.touchsense.ui.components.MotorSwitches
 import edu.saihs.touchsense.ui.components.NoteRow
 import edu.saihs.touchsense.ui.components.PlainIconButton
 import edu.saihs.touchsense.ui.components.QuietButton
@@ -98,6 +97,7 @@ import edu.saihs.touchsense.ui.components.TitleAndText
 import edu.saihs.touchsense.ui.components.severityIcon
 import edu.saihs.touchsense.ui.components.signalName
 import edu.saihs.touchsense.ui.components.stateName
+import edu.saihs.touchsense.ui.glove.MotorSwitches
 import edu.saihs.touchsense.ui.glove.codeOf
 import edu.saihs.touchsense.ui.theme.AppTheme
 import edu.saihs.touchsense.ui.theme.Round
@@ -157,12 +157,13 @@ private fun Way(icon: ImageVector, title: Int, text: Int, onClick: () -> Unit) =
 
 /**
  * The motors as they sit on the hand, how strong they may get, and what every rhythm means. [status]: without a link
- * the last one.
+ * the last one. [running]: the motors that vibrate now.
  */
 @Composable
 fun VibrationSheet(
     status: DeviceStatus?,
     connected: Boolean,
+    running: Set<Motor>,
     onSetMotor: (Motor, Boolean) -> Unit,
     onSetStrength: (Int) -> Job,
     onSetBuzzer: (Boolean) -> Unit,
@@ -172,7 +173,7 @@ fun VibrationSheet(
 ) {
     SheetFrame(stringResource(R.string.set_vibration), stringResource(if (connected) R.string.vibration_desc else R.string.connect_to_change), onDismiss) {
         MainCard {
-            MotorSwitches(status?.motors ?: Motor.ALL, connected, onSetMotor, Modifier.align(Alignment.CenterHorizontally).padding(top = 14.dp))
+            MotorSwitches(status?.motors ?: Motor.ALL, connected, running, onSetMotor)
             SettingSlider(
                 stringResource(R.string.strength), status?.motorStrength ?: GloveProtocol.STRENGTH_MAX,
                 GloveProtocol.STRENGTH_MIN..GloveProtocol.STRENGTH_MAX, connected,

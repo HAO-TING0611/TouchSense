@@ -6,13 +6,17 @@ import androidx.lifecycle.viewModelScope
 import edu.saihs.touchsense.R
 import edu.saihs.touchsense.link.ConnectionState
 import edu.saihs.touchsense.link.DeviceRepository
+import edu.saihs.touchsense.link.GloveProtocol
 import edu.saihs.touchsense.link.SavedDevice
 import edu.saihs.touchsense.link.Signal
 import edu.saihs.touchsense.model.DeviceStatus
 import edu.saihs.touchsense.model.GloveFunction
 import edu.saihs.touchsense.model.HeatLevels
 import edu.saihs.touchsense.model.Motor
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -20,11 +24,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -60,6 +66,14 @@ class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
     fun setNearDistance(cm: Int) = command(done = { it.nearCm == cm }) { repo.setNearDistance(cm) }
     fun selfTest() = command(R.string.msg_testing_motors) { repo.testMotors() }
 
+    /** The motor that runs now because of [selfTest]: the glove names each one as it starts it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val triedMotor: Flow<Motor?> = repo.testResults.filter { it.item == GloveProtocol.TEST_MOTOR_SEQUENCE }.transformLatest { r ->
+        emit(Motor.entries.find { r.verdict == GloveProtocol.VERDICT_RUNNING && it.bit + 1 == r.value shr 8 })
+        delay(SEQUENCE_ON_MS)
+        emit(null)
+    }
+
     /** What the user has just set, until the glove has taken or refused it. */
     private val editedLevels = MutableStateFlow<HeatLevels?>(null)
 
@@ -92,6 +106,11 @@ class DeviceViewModel(private val repo: DeviceRepository) : ViewModel() {
     fun forget() = repo.forget()
     fun connect() = repo.start()
     fun select(device: SavedDevice) = repo.select(device)
+
+    private companion object {
+        /** How long each motor runs (firmware/sensor/src/core/bench.cpp). */
+        const val SEQUENCE_ON_MS = 500L
+    }
 }
 
 /**

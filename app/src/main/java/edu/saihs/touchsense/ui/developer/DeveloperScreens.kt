@@ -24,6 +24,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +57,6 @@ import edu.saihs.touchsense.model.Motor
 import edu.saihs.touchsense.model.Severity
 import edu.saihs.touchsense.ui.components.BackLine
 import edu.saihs.touchsense.ui.components.CardPage
-import edu.saihs.touchsense.ui.components.GloveDrawing
 import edu.saihs.touchsense.ui.components.InfoCard
 import edu.saihs.touchsense.ui.components.InfoRow
 import edu.saihs.touchsense.ui.components.MainButton
@@ -66,7 +68,10 @@ import edu.saihs.touchsense.ui.components.Signs
 import edu.saihs.touchsense.ui.components.TitleAndText
 import edu.saihs.touchsense.ui.components.TwoNumbers
 import edu.saihs.touchsense.ui.detail.HeatVision
+import edu.saihs.touchsense.ui.glove.CheckStep
+import edu.saihs.touchsense.ui.glove.GloveCheck
 import edu.saihs.touchsense.ui.glove.Part
+import edu.saihs.touchsense.ui.glove.pieces
 import edu.saihs.touchsense.ui.theme.AppTheme
 import edu.saihs.touchsense.ui.theme.Round
 import kotlin.math.ceil
@@ -239,29 +244,37 @@ fun HardwareCheckScreen(
     onTestMotor: (Motor) -> Unit,
     onBack: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
-) = CardPage(
-    contentPadding,
-    top = { BackLine(stringResource(R.string.hardware_check), onBack) },
-    main = {
-        MainCard {
-            GloveDrawing({ part -> CHECKS.firstOrNull { it.part == part }?.let { look(state.results[it.item]) } ?: PartLook.FINE }, null, Motor.ALL, Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
-            Text(
-                when {
-                    state.stopped -> stringResource(R.string.check_stopped)
-                    !connected -> stringResource(R.string.connect_to_view)
-                    state.message != null -> state.message
-                    else -> stringResource(R.string.hardware_check_desc)
-                },
-                Modifier.padding(horizontal = 22.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            MainButton(stringResource(if (state.running) R.string.checking else R.string.start_check), onStart, Modifier.fillMaxWidth().padding(22.dp), connected && !state.running)
-        }
-    },
-    more = {
-        if (state.results.isNotEmpty() || state.running) InfoCard { for (check in CHECKS) CheckRow(check, state.results[check.item], state.running) }
-        MotorTestCard(state.motor, connected && !state.running, onTestMotor)
-    },
-)
+) {
+    var playing by remember { mutableStateOf(false) }
+    CardPage(
+        contentPadding,
+        top = { BackLine(stringResource(R.string.hardware_check), onBack) },
+        main = {
+            MainCard {
+                GloveCheck(
+                    STEPS, { step -> look(state.results[CHECKS.first { it.step === step }.item]) }, state.run, state.running, state.healthy,
+                    tried = state.motor.motor?.takeIf { state.motor.busy }, onPlaying = { playing = it },
+                )
+                Text(
+                    when {
+                        state.stopped -> stringResource(R.string.check_stopped)
+                        !connected -> stringResource(R.string.connect_to_view)
+                        // The picture says it when all is well.
+                        state.message != null && !state.healthy -> state.message
+                        else -> stringResource(R.string.hardware_check_desc)
+                    },
+                    Modifier.padding(horizontal = 22.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val busy = state.running || playing
+                MainButton(stringResource(if (busy) R.string.checking else R.string.start_check), onStart, Modifier.fillMaxWidth().padding(22.dp), connected && !busy)
+            }
+        },
+        more = {
+            if (state.results.isNotEmpty() || state.running) InfoCard { for (check in CHECKS) CheckRow(check, state.results[check.item], state.running) }
+            MotorTestCard(state.motor, connected && !state.running, onTestMotor)
+        },
+    )
+}
 
 private fun look(r: GloveProtocol.TestResult?) = when (r?.verdict) {
     GloveProtocol.VERDICT_PASS, GloveProtocol.VERDICT_LOOK -> PartLook.FINE
@@ -333,14 +346,19 @@ private fun MotorButton(motor: Motor, on: Boolean, enabled: Boolean, modifier: M
     }
 }
 
-private class Check(val item: Int, @param:StringRes val name: Int, val part: Part? = null)
+/** [step]: what of it shows on the model. */
+private class Check(val item: Int, @param:StringRes val name: Int, val step: CheckStep? = null)
+
+private fun stepOf(part: Part, vararg around: String) = CheckStep(part, part.pieces + around)
 
 /** The parts in the order the glove checks them (PROTOCOL.md 7.16). */
 private val CHECKS = listOf(
-    Check(0x02, R.string.check_front_wires), Check(0x03, R.string.check_back_wires),
-    Check(0x04, R.string.thermal_camera, Part.THERMAL), Check(0x05, R.string.distance_sensor, Part.DISTANCE), Check(0x06, R.string.part_battery, Part.BATTERY),
-    Check(0x07, R.string.part_display, Part.DISPLAY), Check(0x08, R.string.check_boards), Check(0x09, R.string.part_camera, Part.CAMERA),
+    Check(0x02, R.string.check_front_wires, CheckStep(null, listOf("head", "socket"))), Check(0x03, R.string.check_back_wires),
+    Check(0x04, R.string.thermal_camera, stepOf(Part.THERMAL)), Check(0x05, R.string.distance_sensor, stepOf(Part.DISTANCE)),
+    Check(0x06, R.string.part_battery, stepOf(Part.BATTERY, "lid", "box_pad")), Check(0x07, R.string.part_display),
+    Check(0x08, R.string.check_boards, stepOf(Part.BOARD)), Check(0x09, R.string.part_camera, stepOf(Part.CAMERA)),
 )
+private val STEPS = CHECKS.mapNotNull { it.step }
 
 // ---------------------------------------------------------------- Chart
 

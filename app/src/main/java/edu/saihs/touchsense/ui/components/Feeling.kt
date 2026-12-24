@@ -1,14 +1,8 @@
 package edu.saihs.touchsense.ui.components
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -17,10 +11,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -32,10 +24,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -43,7 +32,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import edu.saihs.touchsense.model.Buzz
 import edu.saihs.touchsense.model.Motor
-import edu.saihs.touchsense.ui.theme.Round
+import kotlin.math.min
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 
@@ -116,25 +105,18 @@ fun HandMap(buzz: List<Buzz>, enabled: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** The same hand, large, with a switch in the place of each motor. [enabled]: the ones that are on; the last one can't be switched off. */
+/** The same hand, large, for switches to stand on: returns where the motors are on a view of [size] pixels. [on]: they are filled. */
 @Composable
-fun MotorSwitches(enabled: Int, canChange: Boolean, onChange: (Motor, Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun FlatHand(on: Collection<Motor>, size: Offset): Map<Motor, Offset> {
     val c = MaterialTheme.colorScheme
-    val unit = 4.5.dp
-    Box(modifier.size(unit * HAND.width, unit * HAND.height)) {
-        Canvas(Modifier.fillMaxSize()) { scale(size.width / HAND.width, Offset.Zero) { hand(c.onSurface, 0.5f) } }
-        for ((motor, at) in SPOTS) {
-            val on = enabled and motor.mask != 0
-            val name = stringResource(motor.labelRes)
-            Box(
-                Modifier.offset(unit * at.x - 24.dp, unit * at.y - 24.dp).size(48.dp).clip(Round.press)
-                    .toggleable(on, enabled = canChange && enabled != motor.mask, role = Role.Switch) { onChange(motor, it) }
-                    .semantics { contentDescription = name }.padding(3.dp)
-                    .background(if (on && canChange) c.primary else c.surfaceContainerHighest, Round.press),
-                Alignment.Center,
-            ) { Icon(if (on) Signs.check else Signs.close, null, Modifier.size(18.dp), tint = if (on && canChange) c.onPrimary else c.onSurfaceVariant) }
-        }
+    val unit = min(size.x / HAND.width, size.y / HAND.height) * 0.9f
+    val corner = Offset(size.x - HAND.width * unit, size.y - HAND.height * unit) / 2f
+    val places = SPOTS.mapValues { (_, at) -> corner + at * unit }
+    Canvas(Modifier.fillMaxSize()) {
+        withTransform({ translate(corner.x, corner.y); scale(unit, unit, Offset.Zero) }) { hand(c.onSurface, 0.5f) }
+        for ((motor, at) in places) drawCircle(if (motor in on) c.primary else c.surfaceContainerHighest, 21.dp.toPx(), at)
     }
+    return places
 }
 
 /** Four fingers and the thumb behind the box on the back of the hand. */

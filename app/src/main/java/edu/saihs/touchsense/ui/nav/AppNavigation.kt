@@ -77,6 +77,7 @@ import edu.saihs.touchsense.ui.device.AlertLevelsScreen
 import edu.saihs.touchsense.ui.device.DeviceScreen
 import edu.saihs.touchsense.ui.glove.GloveScreen
 import edu.saihs.touchsense.ui.glove.GloveViewModel
+import edu.saihs.touchsense.ui.glove.motorsNow
 import edu.saihs.touchsense.ui.home.HomeScreen
 import edu.saihs.touchsense.ui.home.HomeViewModel
 import edu.saihs.touchsense.ui.settings.DeveloperSheet
@@ -314,7 +315,9 @@ private fun OpenSheet(sheet: SettingsSheet, vm: DeviceViewModel, open: (NavKey) 
     val connected = status != null
     when (sheet) {
         SettingsSheet.VIBRATION -> {
-            VibrationSheet(status ?: last, connected, vm::setMotor, vm::setStrength, vm::setBuzzer, vm::selfTest, onTestOne = { open(HardwareCheckRoute) }, onDismiss)
+            val g by container().glove.collectAsStateWithLifecycle()
+            val tried by vm.triedMotor.collectAsStateWithLifecycle(null)
+            VibrationSheet(status ?: last, connected, motorsNow(g) + setOfNotNull(tried), vm::setMotor, vm::setStrength, vm::setBuzzer, vm::selfTest, onTestOne = { open(HardwareCheckRoute) }, onDismiss)
         }
         SettingsSheet.GRASP -> GraspSheet(status ?: last, connected, vm::setNearDistance, onDismiss)
         SettingsSheet.WIFI -> {

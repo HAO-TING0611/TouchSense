@@ -1,6 +1,7 @@
 package edu.saihs.touchsense.ui.glove
 
 import androidx.compose.ui.geometry.Offset
+import edu.saihs.touchsense.model.Motor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -59,6 +60,34 @@ class GloveModelTest {
     }
 
     @Test
+    fun theCheckFitsOnASmallPhone() {
+        val (w, h) = NARROW to CHECK_HEIGHT.value
+        for ((look, open) in listOf(GLOVE_CLOSED to 0f, GLOVE_APART to 1f)) for (p in model.pieces.filter { !it.id.startsWith("strap") && it.id != "arm" }) {
+            val box = ModelCamera(look, w, h).box(p, open)
+            assertTrue("${p.id} $box", box.left > 0 && box.right < w && box.top > 0 && box.bottom < h)
+        }
+        // One can tell the marks on the closed glove apart.
+        val marks = (CHOICES - Part.MOTORS).associateWith { ModelCamera(GLOVE_CLOSED, w, h).middleOf(model.piecesOf(it)) { 0f } }
+        for ((a, p) in marks) for ((b, q) in marks) if (a != b) assertTrue("$a and $b are ${(p - q).getDistance()} dp apart", (p - q).getDistance() > MARK.value)
+    }
+
+    @Test
+    fun everyMotorIsASwitchOfItsOwn() {
+        val (w, h) = NARROW to WORN_HEIGHT.value
+        val at = model.motorsOn(ModelCamera(FROM_THE_ARM, w, h))
+        assertEquals(Motor.entries.toSet(), at.keys)
+        for ((m, p) in at) {
+            assertTrue("$m $p", p.x > SWITCH.value / 2 && p.x < w - SWITCH.value / 2 && p.y > SWITCH.value / 2 && p.y < h - SWITCH.value / 2)
+            for ((o, q) in at) if (o != m) assertTrue("$m and $o are ${(p - q).getDistance()} dp apart", (p - q).getDistance() > SWITCH.value)
+        }
+        // As on one's own right hand.
+        assertEquals(Motor.LEFT, at.minBy { it.value.x }.key)
+        assertEquals(Motor.RIGHT, at.maxBy { it.value.x }.key)
+        assertEquals(Motor.FRONT, at.minBy { it.value.y }.key)
+        assertEquals(Motor.BACK, at.maxBy { it.value.y }.key)
+    }
+
+    @Test
     fun aFingerFindsThePart() {
         val camera = ModelCamera(WHOLE_GLOVE, width, height)
         for (part in listOf(Part.BATTERY, Part.THERMAL, Part.DISTANCE, Part.CAMERA)) assertEquals(part, model.partAt(camera.place(piece(part.pieces.first()).middle), camera, 0f, 20f))
@@ -66,5 +95,10 @@ class GloveModelTest {
         // Taken apart nothing hides anything any more.
         val open = ModelCamera(WHOLE_GLOVE, width, height)
         for (part in CHOICES) assertTrue("$part", model.piecesOf(part).any { model.partAt(open.place(it.middle + it.move), open, 1f, 0f) == part })
+    }
+
+    private companion object {
+        /** A card on a phone 360 dp wide. */
+        const val NARROW = 320f
     }
 }
