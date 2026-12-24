@@ -16,7 +16,7 @@ android {
         minSdk = 36
         targetSdk = 37
         versionCode = 1
-        versionName = "1.0"
+        versionName = "0.2.0-dev"
 
         // Every phone with Android 16 is arm64; x86_64 is for the emulator.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }

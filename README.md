@@ -19,6 +19,7 @@
 
 [看實際畫面](#看實際畫面) · [怎麼運作](#怎麼運作) · [安裝 App](#安裝-app) · [燒錄韌體](#燒錄韌體) · [沒有手套也能試](#沒有手套也能試) · [目前狀態](#目前狀態) · [授權](#授權與來源)
 
+![狀態 開發中](https://img.shields.io/badge/%E7%8B%80%E6%85%8B-%E9%96%8B%E7%99%BC%E4%B8%AD-0A7580?style=flat-square)
 ![Android 16 以上](https://img.shields.io/badge/Android-16%2B-0A7580?style=flat-square)
 ![硬體 ESP32-S3](https://img.shields.io/badge/%E7%A1%AC%E9%AB%94-ESP32--S3-0A7580?style=flat-square)
 ![韌體 0.2.0](https://img.shields.io/badge/%E9%9F%8C%E9%AB%94-0.2.0-0A7580?style=flat-square)
@@ -34,7 +35,7 @@
 </div>
 
 > [!WARNING]
-> 觸見是原型，不是防護用具。感測器和辨識都可能漏掉危險，不要用它代替隔熱手套或平常的小心。
+> 觸見還在開發階段，沒有正式版本。它是原型，不是防護用具。感測器和辨識都可能漏掉危險，不要用它代替隔熱手套或平常的小心。
 
 ## 看實際畫面
 
@@ -70,9 +71,9 @@ App 連著模擬的手套，鏡頭裡的場景是電腦繪製的。
 
 ## 安裝 App
 
-需要 Android 16 以上的手機。
+需要 Android 16 以上的手機。這是開發版，不是正式版本。
 
-1. 用手機下載 **[TouchSense.apk](https://github.com/HAO-TING0611/TouchSense/releases/latest/download/TouchSense.apk)**（約 140 MB）。
+1. 用手機下載 **[TouchSense.apk](https://github.com/HAO-TING0611/TouchSense/releases/download/app-v1.0/TouchSense.apk)**（約 140 MB）。
 2. 下載完打開檔案。手機詢問時，允許這個瀏覽器安裝應用程式，再按「安裝」。
 3. 打開手套，在 App 按「開始連線」，同意加入手套的熱點 `TouchSense-XXXX`。
 
@@ -196,6 +197,7 @@ python tools/fake_glove/fake_glove.py
 
 ## 目前狀態
 
+- App、韌體和通訊協定都在開發階段，還沒有正式版本，內容隨時會改。
 - 做好的手套有六顆馬達和一個小螢幕。主圖和 App 裡的外型是下一版設計，還沒印出來。
 - 尖銳物辨識用手套實拍的 25 張照片測過：14 張有尖銳物的認出 11 張，11 張沒有的都沒有誤報。還沒用真的刀測過。
 - App 都在模擬器裡測過：大多接模擬手套，也接過真的手套。還沒在實體手機上完整測過。

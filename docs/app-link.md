@@ -85,7 +85,8 @@ glove, too.
 
 The glove does not say how many motors it has. The app reads it from `MOTOR_ENABLE_MASK`: when the left and right motor
 at the wrist (ERM1 and ERM3) are both off, it draws the four motors of `V2_輕量版`: left ERM4, front ERM5, right ERM6,
-back ERM2. The firmware uses the same rule and lets ERM4 and ERM6 take over what those two would do.
+back ERM2. It also shows ERM4 and ERM6 taking over what those two would do. The firmware here does not do that yet: with
+`0x3A`, prompts that use only ERM1 or ERM3 stay silent.
 
 - **A glove with four motors** still set to six (`0x3F`): switch the left and right one at the wrist off under
   **Glove > Vibration**. From then on the app shows four.
